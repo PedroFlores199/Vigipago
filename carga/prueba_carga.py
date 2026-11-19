@@ -7,12 +7,15 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+import psycopg2
 from confluent_kafka import Consumer
 from pymongo import MongoClient
 
 from carga.estadisticas import percentiles
+from carga.latencias import leer_ventanas, resumen_latencias
 from comun.config import Config, cargar_config
 from comun.registro import configurar_logging
+from comun.tiempo import ahora_utc
 from generador.perfiles import asegurar_poblacion
 from generador.productor import (
     ProductorTransacciones,
@@ -80,7 +83,13 @@ def crear_consumidor(config: Config) -> Consumer:
     return consumidor
 
 
-def resumen(registro: RegistroLatencias, tps: float, duracion_s: float, poblacion: dict) -> dict:
+def resumen(
+    registro: RegistroLatencias,
+    tps: float,
+    duracion_s: float,
+    poblacion: dict,
+    latencia_decision: dict | None = None,
+) -> dict:
     latencias = registro.latencias_ms()
     enviados = len(registro.enviados)
     return {
@@ -95,8 +104,17 @@ def resumen(registro: RegistroLatencias, tps: float, duracion_s: float, poblacio
         "porcentaje_bajo_5_s": round(
             100 * sum(1 for x in latencias if x <= LIMITE_LATENCIA_MS) / max(len(latencias), 1), 3
         ),
+        "latencia_de_decision_en_el_streaming_ms": latencia_decision,
         "poblacion": poblacion,
     }
+
+
+def latencia_de_decision(config: Config, desde, hasta) -> dict | None:
+    try:
+        return resumen_latencias(leer_ventanas(config.postgres_dsn, desde, hasta))
+    except psycopg2.Error:
+        logger.warning("No se pudo leer la latencia de decisión de PostgreSQL", exc_info=True)
+        return None
 
 
 def main() -> None:
@@ -140,6 +158,7 @@ def main() -> None:
         config.topico_transacciones,
         observador=registro.al_enviar,
     )
+    inicio = ahora_utc()
     try:
         logger.info("Enviando %.0f TPS durante %.0f s", args.tps, args.duracion)
         productor.ejecutar(generador, args.tps, args.duracion)
@@ -151,7 +170,13 @@ def main() -> None:
         hilo.join()
         consumidor.close()
 
-    informe = resumen(registro, args.tps, args.duracion, poblacion)
+    informe = resumen(
+        registro,
+        args.tps,
+        args.duracion,
+        poblacion,
+        latencia_de_decision(config, inicio, ahora_utc()),
+    )
     salida = Path(args.salida)
     salida.mkdir(parents=True, exist_ok=True)
     fichero = salida / f"prueba_carga_{datetime.now():%Y%m%d_%H%M%S}.json"

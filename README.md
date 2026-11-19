@@ -281,7 +281,13 @@ python -m carga.prueba_carga --tps 500 --duracion 300
 ```
 
 - **Qué hace.** Amplía la población si hace falta, envía 500 TPS durante 5 minutos y consume el topic `decisiones`. Para cada transacción mide la latencia de extremo a extremo, desde el envío hasta la decisión recibida.
-- **Qué guarda.** Escribe en `carga/resultados/` la media, p50, p95, p99 y máximo, el porcentaje de decisiones por debajo de 5 s y las transacciones sin decisión.
+- **Qué guarda.** Escribe en `carga/resultados/` la media, p50, p95, p99 y máximo, el porcentaje de decisiones por debajo de 5 s y las transacciones sin decisión. Añade también la latencia de decisión que el propio streaming guardó en PostgreSQL durante la prueba.
+
+```bash
+python -m carga.latencias --minutos 10
+```
+
+Suma los histogramas de latencia de PostgreSQL del intervalo pedido (`--minutos`, o `--desde` y `--hasta`) y calcula p50, p95, p99, máximo y el porcentaje de decisiones por debajo de 2 s y de 5 s. Vale para cualquier momento del despliegue, no solo durante la prueba de carga.
 
 ```bash
 python -m carga.benchmark_lecturas --tarjetas 10000 --lecturas 20000
