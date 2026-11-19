@@ -40,7 +40,7 @@ def reentrenar_modelo_fraude():
         from comun.config import cargar_config
         from entrenamiento.historico import tps_de_entrenamiento
         from entrenamiento.reentreno import (
-            cargar_feedback,
+            cargar_feedback_historico,
             comparar,
             entrenar_candidato,
             preparar_conjuntos,
@@ -50,7 +50,7 @@ def reentrenar_modelo_fraude():
         semilla = int(ds_nodash)
         clientes = int(params["clientes"])
         conjuntos = preparar_conjuntos(
-            cargar_feedback(Path(ruta_feedback)),
+            cargar_feedback_historico(Path(ruta_feedback).parent),
             clientes,
             float(params["dias"]),
             tps_de_entrenamiento(clientes, config.tps, config.clientes),

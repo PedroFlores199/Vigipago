@@ -202,13 +202,13 @@ def informe_alertas_por_motivo(
 
 
 @app.get("/informes/falsos-positivos")
-def informe_falsos_positivos(db: BaseDatos) -> list[dict]:
-    return falsos_positivos_por_regla(db["alertas"])
+def informe_falsos_positivos(db: BaseDatos, desde: datetime | None = None) -> list[dict]:
+    return falsos_positivos_por_regla(db["alertas"], desde)
 
 
 @app.get("/informes/precision")
-def informe_precision(db: BaseDatos) -> list[dict]:
-    return precision_por_motivo(db["alertas"])
+def informe_precision(db: BaseDatos, desde: datetime | None = None) -> list[dict]:
+    return precision_por_motivo(db["alertas"], desde)
 
 
 @app.get("/metricas/resumen")

@@ -132,9 +132,11 @@ def test_informes(cliente):
     motivos = cliente.get("/informes/alertas-por-motivo").json()
     assert sum(fila["alertas"] for fila in motivos) == 5
     cliente.patch("/alertas/alerta-1/estado", json={"estado": "FALSO_POSITIVO"})
-    falsos = cliente.get("/informes/falsos-positivos").json()
+    desde = {"desde": DIA.isoformat()}
+    falsos = cliente.get("/informes/falsos-positivos", params=desde).json()
     assert falsos[0]["porcentaje_falsos_positivos"] == 100.0
-    assert cliente.get("/informes/precision").json()[0]["alertas"] == 5
+    assert cliente.get("/informes/precision", params=desde).json()[0]["alertas"] == 5
+    assert cliente.get("/informes/precision").json() == []
 
 
 def test_resumen_de_metricas(cliente, postgres):

@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -6,6 +7,7 @@ from comun.alertas import FALSO_POSITIVO, FRAUDE_CONFIRMADO
 from comun.features import EstadoTarjeta, calcular_features
 from entrenamiento.reentreno import (
     cargar_feedback,
+    cargar_feedback_historico,
     comparar,
     desplegar,
     entrenar_candidato,
@@ -67,3 +69,17 @@ def test_entrena_compara_y_despliega_solo_si_mejora(alertas_revisadas, tmp_path)
     segunda = comparar(candidato, produccion, conjuntos)
     assert segunda["candidato"] == pytest.approx(segunda["produccion"])
     assert not segunda["desplegar"]
+
+
+def test_el_reentreno_conserva_el_feedback_que_ya_caduco_en_mongo(tmp_path):
+    def escribir(nombre: str, registros: list[tuple[str, int]]) -> None:
+        lineas = [
+            json.dumps({"id_transaccion": i, "es_fraude": f, "features": {}}) for i, f in registros
+        ]
+        (tmp_path / nombre).write_text("\n".join(lineas) + "\n", encoding="utf-8")
+
+    escribir("feedback_20261101.jsonl", [("falso-antiguo", 0), ("cambia", 0)])
+    escribir("feedback_20261201.jsonl", [("cambia", 1), ("nuevo", 1)])
+    (tmp_path / "otro.jsonl").write_text("no es feedback\n", encoding="utf-8")
+    registros = {r["id_transaccion"]: r["es_fraude"] for r in cargar_feedback_historico(tmp_path)}
+    assert registros == {"falso-antiguo": 0, "cambia": 1, "nuevo": 1}

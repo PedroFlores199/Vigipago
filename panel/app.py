@@ -8,6 +8,7 @@ from pymongo.database import Database
 from comun.alertas import FALSO_POSITIVO, FRAUDE_CONFIRMADO, marcar_alerta
 from comun.config import cargar_config
 from comun.informes import (
+    DIAS_INFORMES,
     alertas_por_motivo_y_dia,
     falsos_positivos_por_regla,
     precision_por_motivo,
@@ -187,11 +188,11 @@ def seccion_informes() -> None:
         use_container_width=True,
     )
     izquierda, derecha = st.columns(2)
-    izquierda.subheader("Falsos positivos por regla")
+    izquierda.subheader(f"Falsos positivos por regla, últimos {DIAS_INFORMES} días")
     izquierda.dataframe(
         pd.DataFrame(falsos_positivos_por_regla(alertas)), hide_index=True, use_container_width=True
     )
-    derecha.subheader("Precisión frente a la verdad del generador")
+    derecha.subheader(f"Precisión frente a la verdad del generador, últimos {DIAS_INFORMES} días")
     derecha.dataframe(
         pd.DataFrame(precision_por_motivo(alertas)), hide_index=True, use_container_width=True
     )

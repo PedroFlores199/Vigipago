@@ -47,6 +47,14 @@ def cargar_feedback(ruta: Path) -> list[dict]:
         return [json.loads(linea) for linea in fichero if linea.strip()]
 
 
+def cargar_feedback_historico(directorio: Path) -> list[dict]:
+    por_id: dict[str, dict] = {}
+    for ruta in sorted(directorio.glob("feedback_*.jsonl")):
+        for registro in cargar_feedback(ruta):
+            por_id[registro["id_transaccion"]] = registro
+    return list(por_id.values())
+
+
 def es_de_validacion(id_transaccion: str) -> bool:
     resumen = hashlib.sha256(id_transaccion.encode("utf-8")).digest()
     return resumen[0] / 255 < FRACCION_VALIDACION_FEEDBACK

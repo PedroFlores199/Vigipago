@@ -195,6 +195,8 @@ Los datos son efímeros y reconstruibles, así que no necesitan la durabilidad d
   - Alertas por motivo y día: `$match`, `$unwind`, `$group` por día (UTC) y motivo.
   - Porcentaje de falsos positivos por regla: `$match`, `$unwind`, `$group`, `$project`.
   - Precisión real por motivo: `$lookup` contra `etiquetas`, `$unwind`, `$group`.
+
+  Los dos últimos miran solo los últimos 7 días, o desde el parámetro `desde` de la API. Las etiquetas caducan a los 7 días y las alertas descartadas a los 30, mientras que las confirmadas no caducan: sin ese límite, el porcentaje de falsos positivos bajaría solo con el tiempo y las alertas antiguas parecerían falsos positivos al no encontrar su etiqueta.
 - **Change streams.** Requieren réplica, por eso MongoDB arranca con `--replSet`. El panel abre `watch()` en un hilo con `fullDocument: updateLookup` y guarda el token para reanudar si se corta la conexión. Las alertas nuevas y los cambios de estado llegan por empuje, sin consultar MongoDB periódicamente. La interfaz solo vuelve a pintar el búfer en memoria cada 2 s.
 
 ## Modelo
@@ -239,8 +241,8 @@ Son datos sintéticos: los valores sirven para comparar estrategias, no como est
 
 El DAG `reentrenar_modelo_fraude` se ejecuta a las 3:00 (Europe/Madrid), con 2 reintentos:
 
-1. **Exportar feedback.** Exporta las alertas revisadas por los analistas con sus features (`FRAUDE_CONFIRMADO` = 1, `FALSO_POSITIVO` = 0).
-2. **Entrenar el candidato.** Lo entrena con el histórico más ese feedback, que pesa 5 veces más.
+1. **Exportar feedback.** Exporta las alertas revisadas por los analistas con sus features (`FRAUDE_CONFIRMADO` = 1, `FALSO_POSITIVO` = 0) a `feedback_AAAAMMDD.jsonl`.
+2. **Entrenar el candidato.** Lo entrena con el histórico más el feedback de todos los ficheros diarios, que pesa 5 veces más. Si una alerta aparece en varios, vale su último estado. Así no se pierden los falsos positivos que MongoDB borra a los 30 días.
 3. **Comparar.** Compara candidato y modelo en producción por precisión media sobre la misma validación: un histórico reservado más un 30 % del feedback, elegido por hash del identificador.
 4. **Desplegar.** Solo despliega si el candidato mejora, con un reemplazo atómico en el volumen compartido `modelos`.
 
