@@ -227,7 +227,7 @@ El DAG `reentrenar_modelo_fraude` se ejecuta a las 3:00 (Europe/Madrid), con 2 r
 
 ## Métricas y paneles
 
-- **Grafana** (`grafana/dashboards/fraude.json`): muestra las transacciones por segundo, el porcentaje de bloqueos y revisiones y la latencia media y máxima, con umbrales en 2 s y 5 s. Se refresca cada 5 s.
+- **Grafana** (`grafana/dashboards/fraude.json`): muestra las transacciones por segundo, el porcentaje de bloqueos y revisiones y la latencia de decisión (p50, p95, p99 y máxima de cada ventana de 10 s), con umbrales en 2 s y 5 s. Se refresca cada 5 s.
 - **Panel Streamlit:**
   - Alertas en vivo, con botones para confirmar el fraude o marcar un falso positivo.
   - Mapa de alertas.

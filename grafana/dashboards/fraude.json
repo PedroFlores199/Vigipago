@@ -6,7 +6,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "5s",
   "time": {
     "from": "now-15m",
@@ -105,7 +105,7 @@
     },
     {
       "id": 3,
-      "title": "Latencia media de decisión",
+      "title": "Latencia p95 de decisión",
       "type": "stat",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -127,7 +127,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT fecha AS time, latencia_media_ms AS \"Latencia media\" FROM metricas WHERE $__timeFilter(fecha) ORDER BY 1"
+          "rawSql": "SELECT fecha AS time, latencia_p95_ms AS \"p95\" FROM metricas WHERE $__timeFilter(fecha) AND latencia_p95_ms IS NOT NULL ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -255,7 +255,7 @@
     },
     {
       "id": 6,
-      "title": "Latencia de decisión",
+      "title": "Latencia de decisión: p50, p95, p99 y máxima",
       "type": "timeseries",
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -277,7 +277,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "SELECT fecha AS time, latencia_media_ms AS \"Media\", latencia_max_ms AS \"Máxima\" FROM metricas WHERE $__timeFilter(fecha) ORDER BY 1"
+          "rawSql": "SELECT fecha AS time, latencia_p50_ms AS \"p50\", latencia_p95_ms AS \"p95\", latencia_p99_ms AS \"p99\", latencia_max_ms AS \"Máxima\" FROM metricas WHERE $__timeFilter(fecha) AND latencia_p50_ms IS NOT NULL ORDER BY 1"
         }
       ],
       "fieldConfig": {

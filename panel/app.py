@@ -18,9 +18,9 @@ COLORES_DECISION = {"BLOQUEADA": "#c0392b", "REVISAR": "#e67e22"}
 COLORES_LINEAS = ["#4a6200", "#9bbf2f"]
 SQL_METRICAS = """
     SELECT fecha, transacciones_por_segundo, porcentaje_bloqueadas,
-           latencia_media_ms, latencia_max_ms
+           latencia_p50_ms, latencia_p95_ms, latencia_p99_ms, latencia_max_ms
     FROM metricas
-    WHERE fecha >= NOW() - INTERVAL '1 hour'
+    WHERE fecha >= NOW() - INTERVAL '1 hour' AND latencia_p50_ms IS NOT NULL
     ORDER BY fecha
 """
 
@@ -152,7 +152,7 @@ def seccion_metricas() -> None:
     columnas = st.columns(3)
     columnas[0].metric("Transacciones por segundo", f"{ultima.transacciones_por_segundo:.1f}")
     columnas[1].metric("% bloqueadas", f"{ultima.porcentaje_bloqueadas:.2f} %")
-    columnas[2].metric("Latencia media", f"{ultima.latencia_media_ms:.0f} ms")
+    columnas[2].metric("Latencia p95", f"{ultima.latencia_p95_ms:.0f} ms")
     st.plotly_chart(
         px.line(
             metricas,
@@ -167,7 +167,7 @@ def seccion_metricas() -> None:
         px.line(
             metricas,
             x="fecha",
-            y=["latencia_media_ms", "latencia_max_ms"],
+            y=["latencia_p50_ms", "latencia_p95_ms", "latencia_p99_ms", "latencia_max_ms"],
             title="Latencia de decisión (ms)",
             color_discrete_sequence=COLORES_LINEAS,
         ),
