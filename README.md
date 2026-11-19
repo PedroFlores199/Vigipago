@@ -64,7 +64,7 @@ Ese comando levanta todo y lo deja funcionando sin pasos manuales:
 1. Kafka en modo KRaft y `kafka-init`, que crea los topics `transacciones` (6 particiones), `errores` y `decisiones`.
 2. MongoDB como réplica de un nodo. El healthcheck inicia el replica set y `mongo-init` aplica los validadores JSON Schema y los índices de `mongo/init.js`.
 3. Redis, PostgreSQL (con la tabla `metricas` y una base de datos aparte para Airflow) y Grafana con el tablero ya cargado.
-4. `perfiles` carga 1.000 clientes y `entrenamiento-inicial` entrena el primer modelo si no existe.
+4. `perfiles` carga 2.000 clientes (`CLIENTES`) y `entrenamiento-inicial` entrena el primer modelo si no existe.
 5. `streaming` (Spark 3.5 con Java 17), `generador` (100 TPS por defecto), `api`, `panel` y Airflow.
 
 | Servicio | URL | Acceso |
@@ -125,16 +125,17 @@ Ambos llevan anidados sus tarjetas, sus comercios frecuentes, sus categorías ha
 - **Etiquetas aparte.** La etiqueta de fraude no viaja en el mensaje: se guarda en la colección `etiquetas` para poder medir después la precisión real.
 - **Mensajes rotos.** Con `--tasa-mensajes-rotos 0.01` se envían mensajes defectuosos para comprobar la cola de errores.
 
-**Tamaño de la población.** Para que el tráfico normal no dispare la regla de frecuencia, una tarjeta no repite compra normal antes de `INTERVALO_MINIMO_TARJETA_S` (15 s). Así nunca supera 5 compras en un minuto. Por tanto, las tarjetas necesarias son TPS × 15:
+**Tamaño de la población.** Para que el tráfico normal no dispare la regla de frecuencia, una tarjeta no repite compra normal antes de `INTERVALO_MINIMO_TARJETA_S` (15 s). Así nunca supera 5 compras en un minuto. Además, tras un fraude la tarjeta queda bloqueada desde el primer cargo hasta 15 minutos después del último. Por la ley de Little, cada TPS de tráfico tiene ocupadas 15 tarjetas por el intervalo y otras 5,9 bloqueadas por fraude (en la madrugada, la franja con más incidentes), 20,9 en total (`tarjetas_ocupadas_por_tps` en `generador/transacciones.py`):
 
 | | Valor |
 |---|---|
 | 1.000 clientes | 2.137 tarjetas, 2,14 por cliente |
-| TPS que admiten (2.137 / 15) | 142 |
-| Tarjetas necesarias para 500 TPS (500 × 15) | 7.500 |
-| Clientes necesarios para 500 TPS (con un 20 % de margen) | 4.212 |
+| TPS que admiten 1.000 clientes (2.137 / 20,9) | 102 |
+| TPS que admiten 2.000 clientes, los de Docker (4.289 / 20,9) | 205 |
+| Tarjetas necesarias para 500 TPS (500 × 20,9) | 10.452 |
+| Clientes necesarios para 500 TPS (con un 20 % de margen) | 5.870 |
 
-El productor avisa si la población se queda corta, y `carga/prueba_carga.py` amplía la colección `clientes` automáticamente antes de empezar.
+Si al elegir tarjeta al azar no encuentra una libre, el generador recorre todas antes de reutilizar una ocupada, así que por debajo de esa capacidad ninguna compra normal incumple el intervalo (hay un test al 95 % de la capacidad). Docker carga 2.000 clientes para ir a 100 TPS con margen. El productor avisa si la población se queda corta, y `carga/prueba_carga.py` amplía la colección `clientes` automáticamente antes de empezar.
 
 ## Reglas y decisión
 
@@ -304,6 +305,7 @@ Todas las variables están en `comun/config.py` y documentadas con sus valores p
 | Variable | Qué controla |
 |---|---|
 | `TPS` | Transacciones por segundo del generador |
+| `CLIENTES` | Clientes que carga `perfiles` |
 | `TASA_FRAUDE` | Proporción de transacciones fraudulentas |
 | `TASA_RETRASO` | Proporción de mensajes enviados tarde |
 | `UMBRAL_REVISION`, `UMBRAL_BLOQUEO` | Umbrales del modelo |

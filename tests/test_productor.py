@@ -139,7 +139,8 @@ def test_desfase_para_simular_otra_hora_local():
 
 
 def test_clientes_necesarios_para_500_tps():
-    assert clientes_necesarios(500, 15, 2.0) == 4501
+    assert clientes_necesarios(500, 15, 2.0) == 6272
+    assert clientes_necesarios(500, 15, 2.0, tasa_fraude=0.0) == 4501
 
 
 def test_los_mensajes_rotos_no_se_etiquetan(mongo, nueva_transaccion):

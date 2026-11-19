@@ -130,7 +130,10 @@ def main() -> None:
     with MongoClient(config.mongo_uri, tz_aware=True) as cliente:
         base = cliente[config.mongo_db]
         necesarios = clientes_necesarios(
-            args.tps, config.intervalo_minimo_tarjeta_s, TARJETAS_POR_CLIENTE_ESTIMADAS
+            args.tps,
+            config.intervalo_minimo_tarjeta_s,
+            TARJETAS_POR_CLIENTE_ESTIMADAS,
+            config.tasa_fraude,
         )
         nuevos = asegurar_poblacion(base["clientes"], necesarios)
         perfiles = cargar_perfiles(base["clientes"])

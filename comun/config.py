@@ -36,6 +36,7 @@ class Config:
     watermark: str
     trigger_segundos: int
     tps: int
+    clientes: int
     tasa_fraude: float
     tasa_retraso: float
     intervalo_minimo_tarjeta_s: int
@@ -70,6 +71,7 @@ def cargar_config() -> Config:
         watermark=_texto("WATERMARK", "2 minutes"),
         trigger_segundos=_entero("TRIGGER_SEGUNDOS", 1),
         tps=_entero("TPS", 100),
+        clientes=_entero("CLIENTES", 2000),
         tasa_fraude=_decimal("TASA_FRAUDE", 0.015),
         tasa_retraso=_decimal("TASA_RETRASO", 0.03),
         intervalo_minimo_tarjeta_s=_entero("INTERVALO_MINIMO_TARJETA_S", 15),

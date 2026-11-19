@@ -13,6 +13,7 @@ from generador.transacciones import (
     PRUEBA_TARJETA,
     VIAJE_IMPOSIBLE,
     GeneradorTransacciones,
+    tarjetas_ocupadas_por_tps,
 )
 
 INICIO_DIURNO = datetime(2026, 10, 27, 9, 0, tzinfo=UTC)
@@ -145,3 +146,23 @@ def test_avisa_cuando_no_hay_tarjetas_suficientes(perfiles):
     generador, _ = _simular(pocos, INICIO_DIURNO, 1, 50)
     assert generador.capacidad_tps < 50
     assert generador.saturado
+
+
+def test_la_capacidad_descuenta_las_tarjetas_bloqueadas_tras_un_fraude(perfiles):
+    generador = GeneradorTransacciones(list(perfiles.values()))
+    sin_fraude = GeneradorTransacciones(list(perfiles.values()), tasa_fraude=0.0)
+    assert sin_fraude.capacidad_tps == pytest.approx(generador.num_tarjetas / 15)
+    assert tarjetas_ocupadas_por_tps(15, 0.015) == pytest.approx(20.9, abs=0.05)
+    assert generador.capacidad_tps == pytest.approx(generador.num_tarjetas / 20.9, rel=0.01)
+
+
+def test_cerca_de_la_capacidad_ninguna_compra_normal_reutiliza_una_tarjeta_ocupada(perfiles):
+    tps = 0.95 * GeneradorTransacciones(list(perfiles.values())).capacidad_tps
+    generador, eventos = _simular(list(perfiles.values()), INICIO_DIURNO, 20, tps)
+    assert not generador.saturado
+    ultima_compra = {}
+    for evento in sorted(eventos, key=lambda e: e.fecha_hora):
+        tarjeta = evento.transaccion["tarjeta_id"]
+        if not evento.es_fraude and tarjeta in ultima_compra:
+            assert (evento.fecha_hora - ultima_compra[tarjeta]).total_seconds() >= 15
+        ultima_compra[tarjeta] = evento.fecha_hora

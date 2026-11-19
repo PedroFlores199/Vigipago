@@ -204,7 +204,7 @@ def main() -> None:
     config = cargar_config()
     configurar_logging(config.nivel_log)
     parser = argparse.ArgumentParser(description="Genera perfiles de clientes en MongoDB")
-    parser.add_argument("--clientes", type=int, default=1000)
+    parser.add_argument("--clientes", type=int, default=config.clientes)
     parser.add_argument("--semilla", type=int, default=42)
     args = parser.parse_args()
 

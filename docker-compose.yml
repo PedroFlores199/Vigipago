@@ -10,6 +10,7 @@ x-entorno: &entorno
   MODELO_RUTA: /opt/modelos/modelo.joblib
   CHECKPOINT_DIR: /opt/checkpoints
   TPS: ${TPS:-100}
+  CLIENTES: ${CLIENTES:-2000}
   TASA_FRAUDE: ${TASA_FRAUDE:-0.015}
   UMBRAL_REVISION: ${UMBRAL_REVISION:-0.3}
   UMBRAL_BLOQUEO: ${UMBRAL_BLOQUEO:-0.6}
@@ -168,7 +169,7 @@ services:
 
   perfiles:
     <<: *app
-    command: ["python", "-m", "generador.perfiles", "--clientes", "1000"]
+    command: ["python", "-m", "generador.perfiles"]
     depends_on:
       mongo-init:
         condition: service_completed_successfully

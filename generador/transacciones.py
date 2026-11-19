@@ -21,10 +21,39 @@ MADRUGADA_INUSUAL = "madrugada_inusual"
 PATRONES_DIURNOS = (VIAJE_IMPOSIBLE, PRUEBA_TARJETA, IMPORTE_DESPROPORCIONADO)
 HORAS_MADRUGADA = range(0, 6)
 DISTANCIA_MINIMA_VIAJE_KM = 350.0
+MINUTOS_VIAJE_IMPOSIBLE = (3.0, 20.0)
+COMPRAS_PRUEBA_TARJETA = (6, 10)
+SEGUNDOS_PRUEBA_TARJETA = 45.0
 BLOQUEO_TRAS_FRAUDE_S = 900
 INTENTOS_ELECCION = 25
 RETRASO_MINIMO_S = 5.0
 RETRASO_MAXIMO_S = 150.0
+
+
+def _fraudes_y_duracion_media(patron: str) -> tuple[float, float]:
+    if patron == PRUEBA_TARJETA:
+        compras = range(COMPRAS_PRUEBA_TARJETA[0], COMPRAS_PRUEBA_TARJETA[1] + 1)
+        ultima = sum(SEGUNDOS_PRUEBA_TARJETA * n / (n + 1) for n in compras) / len(compras)
+        return sum(compras) / len(compras), ultima
+    if patron == VIAJE_IMPOSIBLE:
+        return 1.0, 60 * sum(MINUTOS_VIAJE_IMPOSIBLE) / 2
+    return 1.0, 0.0
+
+
+def tarjetas_ocupadas_por_tps(intervalo_minimo_s: float, tasa_fraude: float) -> float:
+    """Tarjetas que tiene ocupadas cada TPS de tráfico (ley de Little).
+
+    Una compra normal ocupa su tarjeta durante el intervalo mínimo, y cada incidente de
+    fraude la bloquea desde que empieza hasta 15 minutos después del último cargo. Se toma
+    la franja con más bloqueos: la madrugada, porque sus incidentes tienen menos cargos.
+    """
+    peor = 0.0
+    for patrones in (PATRONES_DIURNOS, (*PATRONES_DIURNOS, MADRUGADA_INUSUAL)):
+        medias = [_fraudes_y_duracion_media(patron) for patron in patrones]
+        fraudes = sum(f for f, _ in medias) / len(medias)
+        bloqueo = BLOQUEO_TRAS_FRAUDE_S + sum(d for _, d in medias) / len(medias)
+        peor = max(peor, tasa_fraude / fraudes * bloqueo)
+    return intervalo_minimo_s + peor
 
 
 @dataclass(frozen=True)
@@ -68,7 +97,8 @@ class GeneradorTransacciones:
 
     @property
     def capacidad_tps(self) -> float:
-        return self.num_tarjetas / self._intervalo.total_seconds()
+        ocupadas = tarjetas_ocupadas_por_tps(self._intervalo.total_seconds(), self._tasa_fraude)
+        return self.num_tarjetas / ocupadas
 
     def generar(self, inicio: datetime, duracion_s: float, tps: float) -> list[Evento]:
         objetivo = tps * duracion_s
@@ -109,6 +139,13 @@ class GeneradorTransacciones:
                 return candidata
         if candidata is not None:
             return candidata
+        libres = [
+            (perfil, tarjeta)
+            for perfil, tarjeta in self._tarjetas
+            if self._libre_desde.get(tarjeta["tarjeta_id"], momento) <= momento
+        ]
+        if libres:
+            return self._rng.choice(libres)
         self.saturado = True
         return self._rng.choice(self._tarjetas)
 
@@ -217,7 +254,7 @@ class GeneradorTransacciones:
             self._comercio_habitual(perfil, categoria),
             self._importe_normal(perfil, categoria),
         )
-        segundo_momento = momento + timedelta(minutes=self._rng.uniform(3, 20))
+        segundo_momento = momento + timedelta(minutes=self._rng.uniform(*MINUTOS_VIAJE_IMPOSIBLE))
         categoria_fraude = self._rng.choice(list(perfil["categorias"]))
         comercios_presenciales = [
             comercio
@@ -244,8 +281,10 @@ class GeneradorTransacciones:
             if canal == "online" and comercio not in perfil["comercios_frecuentes"]
         ]
         comercio = self._rng.choice(comercios_online)
-        cantidad = self._rng.randint(6, 10)
-        desplazamientos = sorted(self._rng.uniform(0, 45) for _ in range(cantidad))
+        cantidad = self._rng.randint(*COMPRAS_PRUEBA_TARJETA)
+        desplazamientos = sorted(
+            self._rng.uniform(0, SEGUNDOS_PRUEBA_TARJETA) for _ in range(cantidad)
+        )
         eventos = []
         for desplazamiento in desplazamientos:
             instante = momento + timedelta(seconds=desplazamiento)

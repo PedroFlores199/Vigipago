@@ -17,7 +17,7 @@ from comun.config import cargar_config
 from comun.esquema import errores_validacion
 from comun.registro import configurar_logging
 from comun.tiempo import ZONA_LOCAL, ahora_utc
-from generador.transacciones import Evento, GeneradorTransacciones
+from generador.transacciones import Evento, GeneradorTransacciones, tarjetas_ocupadas_por_tps
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +248,8 @@ def main() -> None:
         if generador.capacidad_tps < args.tps:
             logger.warning(
                 "Con %d tarjetas solo caben %.0f TPS respetando %d s entre compras de una "
-                "misma tarjeta. Genera más clientes: python -m generador.perfiles --clientes %d",
+                "misma tarjeta y el bloqueo tras un fraude. Genera más clientes: "
+                "python -m generador.perfiles --clientes %d",
                 generador.num_tarjetas,
                 generador.capacidad_tps,
                 config.intervalo_minimo_tarjeta_s,
@@ -256,6 +257,7 @@ def main() -> None:
                     args.tps,
                     config.intervalo_minimo_tarjeta_s,
                     generador.num_tarjetas / len(perfiles),
+                    args.tasa_fraude,
                 ),
             )
         desfase = (
@@ -278,8 +280,11 @@ def main() -> None:
         productor.ejecutar(generador, args.tps, args.duracion, desfase)
 
 
-def clientes_necesarios(tps: float, intervalo_s: float, tarjetas_por_cliente: float) -> int:
-    return int(tps * intervalo_s / max(tarjetas_por_cliente, 1.0) * 1.2) + 1
+def clientes_necesarios(
+    tps: float, intervalo_s: float, tarjetas_por_cliente: float, tasa_fraude: float = 0.015
+) -> int:
+    tarjetas = tps * tarjetas_ocupadas_por_tps(intervalo_s, tasa_fraude)
+    return int(tarjetas / max(tarjetas_por_cliente, 1.0) * 1.2) + 1
 
 
 if __name__ == "__main__":
