@@ -5,18 +5,35 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import app, obtener_db, obtener_postgres
+from api.main import app, obtener_db, obtener_postgres, resumir_ventanas
+from comun.latencias import histograma
 
 DIA = datetime(2026, 10, 27, 10, tzinfo=UTC)
+VENTANA_TRANQUILA = {
+    "transacciones": 100,
+    "ventana_segundos": 10.0,
+    "porcentaje_bloqueadas": 10.0,
+    "latencia_media_ms": 2000.0,
+    "latencia_max_ms": 2500.0,
+    "cubetas_latencia": histograma([2000.0] * 100),
+}
+VENTANA_CARGADA = {
+    "transacciones": 900,
+    "ventana_segundos": 10.0,
+    "porcentaje_bloqueadas": 1.0,
+    "latencia_media_ms": 500.0,
+    "latencia_max_ms": 900.0,
+    "cubetas_latencia": histograma([500.0] * 900),
+}
 
 
 class PostgresFalso:
     def __init__(self) -> None:
         self.parametros = None
 
-    def consultar_uno(self, sql: str, parametros: tuple) -> dict:
+    def consultar(self, sql: str, parametros: tuple) -> list[dict]:
         self.parametros = parametros
-        return {"transacciones": 6000, "transacciones_por_segundo": 100.0, "latencia_media_ms": 850}
+        return [VENTANA_TRANQUILA, VENTANA_CARGADA]
 
     def cerrar(self) -> None:
         return None
@@ -122,8 +139,22 @@ def test_informes(cliente):
 
 def test_resumen_de_metricas(cliente, postgres):
     respuesta = cliente.get("/metricas/resumen", params={"minutos": 15})
-    assert respuesta.json()["transacciones_por_segundo"] == 100.0
+    cuerpo = respuesta.json()
     assert postgres.parametros == (15,)
+    assert cuerpo["transacciones"] == 1000
+    assert cuerpo["transacciones_por_segundo"] == 50.0
+    assert cuerpo["porcentaje_bloqueadas"] == pytest.approx(1.9)
+    assert cuerpo["latencia_media_ms"] == pytest.approx(650.0)
+    assert 450 < cuerpo["latencia_p50_ms"] <= 500
+    assert 1900 < cuerpo["latencia_p95_ms"] <= 2000
+    assert cuerpo["latencia_max_ms"] == 2500.0
+
+
+def test_resumen_sin_ventanas_ni_histogramas():
+    vacio = resumir_ventanas([])
+    assert vacio["transacciones"] == 0 and vacio["latencia_p95_ms"] == 0.0
+    antigua = {**VENTANA_TRANQUILA, "cubetas_latencia": None}
+    assert resumir_ventanas([antigua])["latencia_media_ms"] == 2000.0
 
 
 def test_la_api_publica_la_version_del_proyecto():

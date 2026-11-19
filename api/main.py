@@ -17,17 +17,38 @@ from comun.informes import (
     falsos_positivos_por_regla,
     precision_por_motivo,
 )
+from comun.latencias import percentil, sumar
 
-SQL_RESUMEN = """
-    SELECT
-        COALESCE(SUM(transacciones), 0) AS transacciones,
-        COALESCE(AVG(transacciones_por_segundo), 0) AS transacciones_por_segundo,
-        COALESCE(AVG(porcentaje_bloqueadas), 0) AS porcentaje_bloqueadas,
-        COALESCE(AVG(latencia_media_ms), 0) AS latencia_media_ms,
-        COALESCE(MAX(latencia_max_ms), 0) AS latencia_max_ms
+SQL_VENTANAS = """
+    SELECT transacciones, ventana_segundos, porcentaje_bloqueadas, latencia_media_ms,
+           latencia_max_ms, cubetas_latencia
     FROM metricas
     WHERE fecha >= NOW() - make_interval(mins => %s)
 """
+
+
+def resumir_ventanas(ventanas: list[dict]) -> dict:
+    transacciones = sum(v["transacciones"] for v in ventanas)
+    segundos = sum(v["ventana_segundos"] for v in ventanas)
+    con_histograma = [v["cubetas_latencia"] for v in ventanas if v.get("cubetas_latencia")]
+    cubetas = sumar(*con_histograma)
+    maximo = max((v["latencia_max_ms"] for v in ventanas), default=0.0)
+
+    def ponderada(campo: str) -> float:
+        if not transacciones:
+            return 0.0
+        return round(sum(v[campo] * v["transacciones"] for v in ventanas) / transacciones, 3)
+
+    return {
+        "transacciones": float(transacciones),
+        "transacciones_por_segundo": round(transacciones / segundos, 2) if segundos else 0.0,
+        "porcentaje_bloqueadas": ponderada("porcentaje_bloqueadas"),
+        "latencia_media_ms": ponderada("latencia_media_ms"),
+        "latencia_p50_ms": percentil(cubetas, 50, maximo),
+        "latencia_p95_ms": percentil(cubetas, 95, maximo),
+        "latencia_p99_ms": percentil(cubetas, 99, maximo),
+        "latencia_max_ms": float(maximo),
+    }
 
 
 class CambioEstado(BaseModel):
@@ -46,13 +67,13 @@ class ConexionesPostgres:
                 self._pool = ThreadedConnectionPool(1, 5, self._dsn)
             return self._pool
 
-    def consultar_uno(self, sql: str, parametros: tuple) -> dict:
+    def consultar(self, sql: str, parametros: tuple) -> list[dict]:
         pool = self._obtener_pool()
         conexion = pool.getconn()
         try:
             with conexion.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(sql, parametros)
-                return dict(cursor.fetchone() or {})
+                return [dict(fila) for fila in cursor.fetchall()]
         finally:
             conexion.rollback()
             pool.putconn(conexion)
@@ -195,5 +216,4 @@ def resumen_metricas(
     postgres: Postgres,
     minutos: Annotated[int, Query(ge=1, le=1440)] = 60,
 ) -> dict:
-    fila = postgres.consultar_uno(SQL_RESUMEN, (minutos,))
-    return {clave: float(valor) for clave, valor in fila.items()}
+    return resumir_ventanas(postgres.consultar(SQL_VENTANAS, (minutos,)))

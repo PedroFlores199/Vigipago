@@ -244,7 +244,7 @@ El DAG `reentrenar_modelo_fraude` se ejecuta a las 3:00 (Europe/Madrid), con 2 r
 | `GET /informes/alertas-por-motivo` | Alertas por motivo y día |
 | `GET /informes/falsos-positivos` | Porcentaje de falsos positivos por regla |
 | `GET /informes/precision` | Precisión real por motivo |
-| `GET /metricas/resumen` | Resumen de las métricas de PostgreSQL |
+| `GET /metricas/resumen` | Resumen de las métricas de PostgreSQL de los últimos minutos: medias ponderadas por transacciones y p50, p95 y p99 de la latencia |
 
 ## Semántica de entrega
 
