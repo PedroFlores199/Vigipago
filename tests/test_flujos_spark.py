@@ -97,7 +97,7 @@ def test_los_errores_van_a_la_cola_con_el_mensaje_original(spark):
     assert mensaje["topico_origen"] == "transacciones"
 
 
-def test_ventana_de_un_minuto_con_watermark(spark, nueva_transaccion):
+def test_ventana_deslizante_de_un_minuto_en_un_lote(spark, nueva_transaccion):
     rafaga = [
         nueva_transaccion(tarjeta_id="TAR-0000000000aa", fecha=INICIO + timedelta(seconds=6 * i))
         for i in range(7)
