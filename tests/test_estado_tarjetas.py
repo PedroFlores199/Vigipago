@@ -126,8 +126,9 @@ def test_redis_y_memoria_calculan_lo_mismo(redis_falso, nueva_transaccion, max_c
     memoria = EstadoTarjetasMemoria(max_compras=max_compras)
     rng = random.Random(11)
     momento = INICIO
+    procesadas = []
     for _ in range(300):
-        momento += timedelta(seconds=rng.choice([1, 5, 20, 90, 900]))
+        momento += timedelta(seconds=rng.choice([0, 1, 5, 20, 90, 900]))
         desfase = timedelta(seconds=-rng.randint(0, 120) if rng.random() < 0.1 else 0)
         transaccion = nueva_transaccion(
             tarjeta_id=rng.choice(["TAR-00000000000a", "TAR-00000000000b"]),
@@ -136,6 +137,9 @@ def test_redis_y_memoria_calculan_lo_mismo(redis_falso, nueva_transaccion, max_c
             lon=round(rng.uniform(-8, 3), 4),
             fecha=momento + desfase,
         )
+        if procesadas and rng.random() < 0.1:
+            transaccion = rng.choice(procesadas)
+        procesadas.append(transaccion)
         fecha = desde_iso(transaccion["fecha_hora"])
         de_redis = estado.leer(transaccion["tarjeta_id"], fecha, transaccion["id_transaccion"])
         de_memoria = memoria.leer(transaccion["tarjeta_id"], fecha, transaccion["id_transaccion"])

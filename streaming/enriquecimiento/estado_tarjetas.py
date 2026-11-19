@@ -1,3 +1,4 @@
+from bisect import bisect_left, insort
 from collections import defaultdict
 from datetime import datetime
 
@@ -117,38 +118,53 @@ class EstadoTarjetasRedis:
 
 class EstadoTarjetasMemoria:
     def __init__(self, max_compras: int = MAX_COMPRAS_HISTORIAL) -> None:
-        self._historial: dict[str, dict[str, tuple[int, str]]] = defaultdict(dict)
+        self._compras: dict[str, list[tuple]] = defaultdict(list)
+        self._ids: dict[str, set[str]] = defaultdict(set)
         self._bloqueadas: dict[str, set[str]] = defaultdict(set)
         self._max_compras = max_compras
 
     def leer(self, tarjeta_id: str, fecha: datetime, id_transaccion: str) -> EstadoTarjeta:
         ts = a_epoch_ms(fecha)
-        miembros = [
-            (miembro, puntuacion)
-            for puntuacion, miembro in self._historial[tarjeta_id].values()
-            if ts - DIA_MS <= puntuacion <= ts
-        ]
-        bloqueadas = frozenset(self._bloqueadas.get(tarjeta_id, ()))
-        return resumir_historial(miembros, id_transaccion, ts, bloqueadas=bloqueadas)
+        compras = self._compras.get(tarjeta_id, [])
+        ventana = compras[bisect_left(compras, (ts - DIA_MS,)) : bisect_left(compras, (ts + 1,))]
+        bloqueadas = self._bloqueadas.get(tarjeta_id, set())
+        compras_minuto = 0
+        gasto = 0.0
+        anterior = None
+        for puntuacion, _, identificador, importe, lat, lon in ventana:
+            if identificador == id_transaccion:
+                continue
+            if puntuacion >= ts - MINUTO_MS:
+                compras_minuto += 1
+            if identificador in bloqueadas:
+                continue
+            gasto += importe
+            anterior = (puntuacion, lat, lon)
+        return EstadoTarjeta(
+            ultima_lat=anterior[1] if anterior else None,
+            ultima_lon=anterior[2] if anterior else None,
+            ultima_fecha=desde_epoch_ms(int(anterior[0])) if anterior else None,
+            compras_ultimo_minuto=compras_minuto,
+            gasto_24h=round(gasto, 2),
+        )
 
     def registrar(self, transaccion: dict, bloqueada: bool = False) -> None:
         tarjeta_id = transaccion["tarjeta_id"]
-        historial = self._historial[tarjeta_id]
+        identificador = transaccion["id_transaccion"]
+        compras = self._compras[tarjeta_id]
+        ids = self._ids[tarjeta_id]
         ts = a_epoch_ms(desde_iso(transaccion["fecha_hora"]))
-        historial[transaccion["id_transaccion"]] = (ts, _miembro(transaccion))
+        if identificador not in ids:
+            texto = _miembro(transaccion)
+            _, importe, lat, lon = texto.split("|")
+            insort(compras, (ts, texto, identificador, float(importe), float(lat), float(lon)))
+            ids.add(identificador)
         if bloqueada:
-            self._bloqueadas[tarjeta_id].add(transaccion["id_transaccion"])
+            self._bloqueadas[tarjeta_id].add(identificador)
         else:
-            self._bloqueadas[tarjeta_id].discard(transaccion["id_transaccion"])
-        caducados = [k for k, (puntuacion, _) in historial.items() if puntuacion < ts - DIA_MS]
-        sobrantes = len(historial) - len(caducados) - self._max_compras
-        if sobrantes > 0:
-            vigentes = sorted(
-                (valor, identificador)
-                for identificador, valor in historial.items()
-                if valor[0] >= ts - DIA_MS
-            )
-            caducados.extend(identificador for _, identificador in vigentes[:sobrantes])
-        for identificador in caducados:
-            del historial[identificador]
             self._bloqueadas[tarjeta_id].discard(identificador)
+        sobrantes = max(bisect_left(compras, (ts - DIA_MS,)), len(compras) - self._max_compras)
+        for compra in compras[:sobrantes]:
+            ids.discard(compra[2])
+            self._bloqueadas[tarjeta_id].discard(compra[2])
+        del compras[:sobrantes]
