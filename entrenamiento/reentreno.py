@@ -9,7 +9,12 @@ from pymongo.collection import Collection
 from sklearn.metrics import average_precision_score
 
 from comun.alertas import ESTADOS_REVISION, FRAUDE_CONFIRMADO
-from entrenamiento.historico import dividir_temporal, generar_dataset, matriz_y_etiquetas
+from entrenamiento.historico import (
+    dividir_temporal,
+    generar_dataset,
+    matriz_y_etiquetas,
+    tarjetas_de,
+)
 from streaming.modelo.modelo import ModeloFraude, matriz
 
 logger = logging.getLogger(__name__)
@@ -78,12 +83,21 @@ def preparar_conjuntos(
             x_entrenamiento, y_entrenamiento, feedback_entrenamiento, PESO_FEEDBACK
         ),
         "validacion": _con_feedback(x_validacion, y_validacion, feedback_validacion, PESO_FEEDBACK),
+        "origen": {
+            "clientes": clientes,
+            "dias": dias,
+            "tps_medio": tps_medio,
+            "segundos_entre_compras_por_tarjeta": round(tarjetas_de(clientes) / tps_medio, 1),
+            "semilla": semilla,
+            "feedback": len(feedback),
+        },
     }
 
 
 def entrenar_candidato(conjuntos: dict, destino: Path, semilla: int) -> Path:
     x, y, pesos = conjuntos["entrenamiento"]
     modelo = ModeloFraude(semilla=semilla).entrenar(x, y, pesos)
+    modelo.metadatos["origen"] = conjuntos.get("origen", {})
     return modelo.guardar(destino)
 
 

@@ -7,10 +7,10 @@ import pandas as pd
 
 from comun.config import cargar_config
 from comun.registro import configurar_logging
-from entrenamiento.historico import generar_dataset, matriz_y_etiquetas
+from entrenamiento.historico import generar_dataset, matriz_y_etiquetas, tps_de_entrenamiento
 from entrenamiento.metricas import matriz_confusion
 from streaming.modelo.modelo import ModeloFraude
-from streaming.reglas.motor import APROBADA, decidir, evaluar_reglas
+from streaming.reglas.motor import APROBADA, decidir
 
 logger = logging.getLogger(__name__)
 
@@ -22,7 +22,7 @@ def decisiones(
 ) -> pd.DataFrame:
     filas = []
     for fila, puntuacion in zip(datos.itertuples(index=False), puntuaciones, strict=True):
-        resultados = evaluar_reglas(fila.transaccion, fila.features, fila.perfil)
+        resultados = fila.resultados
         solo_reglas = decidir(resultados, 0.0, umbral_revision, umbral_bloqueo).decision
         combinada = decidir(resultados, puntuacion, umbral_revision, umbral_bloqueo).decision
         filas.append(
@@ -90,16 +90,21 @@ def main() -> None:
     config = cargar_config()
     configurar_logging(config.nivel_log)
     parser = argparse.ArgumentParser(description="Compara reglas, modelo y combinación")
-    parser.add_argument("--clientes", type=int, default=1000)
+    parser.add_argument("--clientes", type=int, default=200)
     parser.add_argument("--dias", type=float, default=1.0)
-    parser.add_argument("--tps-medio", type=float, default=1.0)
+    parser.add_argument("--tps-despliegue", type=float, default=config.tps)
+    parser.add_argument("--clientes-despliegue", type=int, default=config.clientes)
+    parser.add_argument("--tps-medio", type=float, default=None)
     parser.add_argument("--semilla", type=int, default=2026)
     parser.add_argument("--modelo", default=config.modelo_ruta)
     parser.add_argument("--salida", default=str(RUTA_INFORME))
     args = parser.parse_args()
 
     modelo = ModeloFraude.cargar(args.modelo)
-    datos = generar_dataset(args.clientes, args.dias, args.tps_medio, args.semilla)
+    tps_medio = args.tps_medio or tps_de_entrenamiento(
+        args.clientes, args.tps_despliegue, args.clientes_despliegue
+    )
+    datos = generar_dataset(args.clientes, args.dias, tps_medio, args.semilla)
     x, y = matriz_y_etiquetas(datos)
     resultado = decisiones(datos, modelo.puntuar(x), config.umbral_revision, config.umbral_bloqueo)
     comparativa = comparar(resultado)
@@ -107,6 +112,7 @@ def main() -> None:
     parametros = {
         "clientes": args.clientes,
         "dias": args.dias,
+        "tps_medio": round(tps_medio, 2),
         "semilla": args.semilla,
         "umbral_revision": config.umbral_revision,
         "umbral_bloqueo": config.umbral_bloqueo,

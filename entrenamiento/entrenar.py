@@ -5,7 +5,14 @@ from pathlib import Path
 
 from comun.config import cargar_config
 from comun.registro import configurar_logging
-from entrenamiento.historico import dividir_temporal, generar_dataset, matriz_y_etiquetas
+from entrenamiento.historico import (
+    CLIENTES_ENTRENAMIENTO,
+    dividir_temporal,
+    generar_dataset,
+    matriz_y_etiquetas,
+    tarjetas_de,
+    tps_de_entrenamiento,
+)
 from entrenamiento.metricas import metricas_puntuacion
 from streaming.modelo.modelo import ModeloFraude
 
@@ -38,31 +45,64 @@ def entrenar(
         "clientes": clientes,
         "dias": dias,
         "tps_medio": tps_medio,
+        "segundos_entre_compras_por_tarjeta": round(tarjetas_de(clientes) / tps_medio, 1),
         "semilla": semilla,
     }
     return modelo, metricas
+
+
+def entrenado_con_otro_ritmo(ruta: Path, segundos_por_tarjeta: float) -> bool:
+    origen = ModeloFraude.cargar(ruta).metadatos.get("origen", {})
+    actual = origen.get("segundos_entre_compras_por_tarjeta")
+    return actual is None or abs(actual - segundos_por_tarjeta) > 0.1 * segundos_por_tarjeta
 
 
 def main() -> None:
     config = cargar_config()
     configurar_logging(config.nivel_log)
     parser = argparse.ArgumentParser(description="Entrena el modelo de fraude con histórico")
-    parser.add_argument("--clientes", type=int, default=1000)
+    parser.add_argument("--clientes", type=int, default=CLIENTES_ENTRENAMIENTO)
     parser.add_argument("--dias", type=float, default=2.0)
-    parser.add_argument("--tps-medio", type=float, default=1.0)
+    parser.add_argument("--tps-despliegue", type=float, default=config.tps)
+    parser.add_argument("--clientes-despliegue", type=int, default=config.clientes)
+    parser.add_argument(
+        "--tps-medio",
+        type=float,
+        default=None,
+        help="TPS medio del histórico; por defecto, el que da el mismo ritmo por tarjeta "
+        "que el despliegue",
+    )
     parser.add_argument("--semilla", type=int, default=7)
     parser.add_argument("--salida", default=config.modelo_ruta)
     parser.add_argument("--si-no-existe", action="store_true")
     args = parser.parse_args()
 
-    if args.si_no_existe and Path(args.salida).exists():
-        logger.info("Ya existe un modelo en %s; no se reentrena", args.salida)
+    tps_medio = args.tps_medio or tps_de_entrenamiento(
+        args.clientes, args.tps_despliegue, args.clientes_despliegue
+    )
+    segundos_por_tarjeta = tarjetas_de(args.clientes) / tps_medio
+    salida = Path(args.salida)
+    if (
+        args.si_no_existe
+        and salida.exists()
+        and not entrenado_con_otro_ritmo(salida, segundos_por_tarjeta)
+    ):
+        logger.info("Ya existe un modelo en %s con el ritmo actual; no se reentrena", salida)
         return
 
+    logger.info(
+        "Entrenando con %d clientes a %.2f TPS de media: una compra por tarjeta cada %.0f s, "
+        "como %d clientes a %.0f TPS",
+        args.clientes,
+        tps_medio,
+        segundos_por_tarjeta,
+        args.clientes_despliegue,
+        args.tps_despliegue,
+    )
     modelo, metricas = entrenar(
         args.clientes,
         args.dias,
-        args.tps_medio,
+        tps_medio,
         args.semilla,
         config.umbral_revision,
         config.umbral_bloqueo,

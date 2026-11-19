@@ -7,7 +7,7 @@ from comun.tiempo import a_epoch_ms, desde_epoch_ms, desde_iso
 
 MINUTO_MS = 60_000
 DIA_MS = 86_400_000
-MAX_COMPRAS_HISTORIAL = 200
+MAX_COMPRAS_HISTORIAL = 100
 
 
 def clave_historial(tarjeta_id: str) -> str:

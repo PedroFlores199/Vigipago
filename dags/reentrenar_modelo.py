@@ -18,7 +18,7 @@ DEFAULT_ARGS = {
     start_date=pendulum.datetime(2026, 1, 1, tz="Europe/Madrid"),
     catchup=False,
     default_args=DEFAULT_ARGS,
-    params={"clientes": 1000, "dias": 2.0, "tps_medio": 1.0},
+    params={"clientes": 200, "dias": 2.0},
     tags=["ml", "fraude"],
 )
 def reentrenar_modelo_fraude():
@@ -38,6 +38,7 @@ def reentrenar_modelo_fraude():
     @task
     def entrenar_y_comparar(ruta_feedback: str, ds_nodash: str | None = None, params=None) -> dict:
         from comun.config import cargar_config
+        from entrenamiento.historico import tps_de_entrenamiento
         from entrenamiento.reentreno import (
             cargar_feedback,
             comparar,
@@ -47,11 +48,12 @@ def reentrenar_modelo_fraude():
 
         config = cargar_config()
         semilla = int(ds_nodash)
+        clientes = int(params["clientes"])
         conjuntos = preparar_conjuntos(
             cargar_feedback(Path(ruta_feedback)),
-            int(params["clientes"]),
+            clientes,
             float(params["dias"]),
-            float(params["tps_medio"]),
+            tps_de_entrenamiento(clientes, config.tps, config.clientes),
             semilla,
         )
         produccion = Path(config.modelo_ruta)

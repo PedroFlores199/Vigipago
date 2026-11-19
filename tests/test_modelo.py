@@ -88,7 +88,7 @@ def test_entrenamiento_completo_con_metricas_de_validacion():
 
 def test_el_historico_no_toma_una_compra_bloqueada_como_ultima_ubicacion(datos):
     siguientes = 0
-    for tarjeta, compras in datos.groupby(datos["transaccion"].map(lambda t: t["tarjeta_id"])):
+    for tarjeta, compras in datos.groupby("tarjeta_id"):
         compras = compras.sort_values("fecha_hora")
         patrones = list(compras["patron"])
         for posicion, patron in enumerate(patrones[:-1]):

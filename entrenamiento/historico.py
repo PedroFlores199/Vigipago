@@ -14,6 +14,7 @@ from streaming.reglas.motor import BLOQUEADA, decidir, evaluar_reglas
 
 INICIO_HISTORICO = datetime(2026, 9, 7, tzinfo=UTC)
 PASO_S = 60
+CLIENTES_ENTRENAMIENTO = 200
 ACTIVIDAD_POR_HORA = (
     0.15,
     0.1,
@@ -66,10 +67,32 @@ def simular_eventos(
     return sorted(eventos, key=lambda evento: evento.enviar_en)
 
 
+def tarjetas_de(clientes: int, semilla_perfiles: int = 42) -> int:
+    return sum(len(perfil["tarjetas"]) for perfil in generar_perfiles(clientes, semilla_perfiles))
+
+
+def tps_de_entrenamiento(clientes: int, tps_despliegue: float, clientes_despliegue: int) -> float:
+    ritmo_por_tarjeta = tps_despliegue / tarjetas_de(clientes_despliegue)
+    return ritmo_por_tarjeta * tarjetas_de(clientes)
+
+
 def construir_dataset(perfiles: list[dict], eventos: list[Evento]) -> pd.DataFrame:
     por_id = {perfil["_id"]: perfil for perfil in perfiles}
     estado = EstadoTarjetasMemoria(cargar_config().max_compras_historial)
-    filas = []
+    sin_reglas: list = []
+    columnas: dict[str, list] = {
+        nombre: []
+        for nombre in (
+            "id_transaccion",
+            "tarjeta_id",
+            "fecha_hora",
+            "importe",
+            "es_fraude",
+            "patron",
+            "features",
+            "resultados",
+        )
+    }
     for evento in eventos:
         transaccion = evento.transaccion
         perfil = por_id.get(transaccion["cliente_id"])
@@ -80,18 +103,15 @@ def construir_dataset(perfiles: list[dict], eventos: list[Evento]) -> pd.DataFra
         resultados = evaluar_reglas(transaccion, features, perfil)
         bloqueada = decidir(resultados, 0.0, 1.0, 1.0).decision == BLOQUEADA
         estado.registrar(transaccion, bloqueada=bloqueada)
-        filas.append(
-            {
-                "id_transaccion": transaccion["id_transaccion"],
-                "fecha_hora": evento.fecha_hora,
-                "es_fraude": int(evento.es_fraude),
-                "patron": evento.patron or "normal",
-                "transaccion": transaccion,
-                "perfil": perfil,
-                "features": features,
-            }
-        )
-    return pd.DataFrame(filas)
+        columnas["id_transaccion"].append(transaccion["id_transaccion"])
+        columnas["tarjeta_id"].append(transaccion["tarjeta_id"])
+        columnas["fecha_hora"].append(evento.fecha_hora)
+        columnas["importe"].append(transaccion["importe"])
+        columnas["es_fraude"].append(int(evento.es_fraude))
+        columnas["patron"].append(evento.patron or "normal")
+        columnas["features"].append(features)
+        columnas["resultados"].append(resultados or sin_reglas)
+    return pd.DataFrame(columnas)
 
 
 def generar_dataset(

@@ -64,7 +64,7 @@ Ese comando levanta todo y lo deja funcionando sin pasos manuales:
 1. Kafka en modo KRaft y `kafka-init`, que crea los topics `transacciones` (6 particiones), `errores` y `decisiones`.
 2. MongoDB como réplica de un nodo. El healthcheck inicia el replica set y `mongo-init` aplica los validadores JSON Schema y los índices de `mongo/init.js`.
 3. Redis, PostgreSQL (con la tabla `metricas` y una base de datos aparte para Airflow) y Grafana con el tablero ya cargado.
-4. `perfiles` carga 2.000 clientes (`CLIENTES`) y `entrenamiento-inicial` entrena el primer modelo si no existe.
+4. `perfiles` carga 10.000 clientes (`CLIENTES`) y `entrenamiento-inicial` entrena el primer modelo si no existe o si se entrenó para otro ritmo de compras.
 5. `streaming` (Spark 3.5 con Java 17), `generador` (100 TPS por defecto), `api`, `panel` y Airflow.
 
 | Servicio | URL | Acceso |
@@ -131,11 +131,11 @@ Ambos llevan anidados sus tarjetas, sus comercios frecuentes, sus categorías ha
 |---|---|
 | 1.000 clientes | 2.137 tarjetas, 2,14 por cliente |
 | TPS que admiten 1.000 clientes (2.137 / 20,9) | 102 |
-| TPS que admiten 2.000 clientes, los de Docker (4.289 / 20,9) | 205 |
+| TPS que admiten 10.000 clientes, los de Docker (21.405 / 20,9) | 1.024 |
 | Tarjetas necesarias para 500 TPS (500 × 20,9) | 10.452 |
 | Clientes necesarios para 500 TPS (con un 20 % de margen) | 5.870 |
 
-Si al elegir tarjeta al azar no encuentra una libre, el generador recorre todas antes de reutilizar una ocupada, así que por debajo de esa capacidad ninguna compra normal incumple el intervalo (hay un test al 95 % de la capacidad). Docker carga 2.000 clientes para ir a 100 TPS con margen. El productor avisa si la población se queda corta, y `carga/prueba_carga.py` amplía la colección `clientes` automáticamente antes de empezar.
+Si al elegir tarjeta al azar no encuentra una libre, el generador recorre todas antes de reutilizar una ocupada, así que por debajo de esa capacidad ninguna compra normal incumple el intervalo (hay un test al 95 % de la capacidad). Docker carga 10.000 clientes aunque con 5.000 ya cabrían 100 TPS: el motivo es el ritmo de compra de cada tarjeta, que se explica en «Modelo». El productor avisa si la población se queda corta, y `carga/prueba_carga.py` amplía la colección `clientes` automáticamente antes de empezar.
 
 ## Reglas y decisión
 
@@ -158,7 +158,7 @@ La decisión combina reglas y modelo (`streaming/reglas/motor.py`). La puntuaci�
 
 | Clave | Tipo | Contenido | TTL |
 |---|---|---|---|
-| `tarjeta:{id}:historial` | sorted set | Compras de las últimas 24 h, como mucho las 200 más recientes, con la hora del evento como puntuación y `id\|importe\|lat\|lon` como miembro | 25 h |
+| `tarjeta:{id}:historial` | sorted set | Compras de las últimas 24 h, como mucho las 100 más recientes, con la hora del evento como puntuación y `id\|importe\|lat\|lon` como miembro | 25 h |
 | `tarjeta:{id}:bloqueadas` | sorted set | Identificadores de las compras de las últimas 24 h que se bloquearon | 25 h |
 | `tarjeta:{id}:rafaga` | string | Marca que pone la ventana de Spark cuando hay más de 5 compras en un minuto | 10 min |
 
@@ -168,7 +168,7 @@ Una sola lectura en pipeline devuelve la última ubicación y su hora, las compr
 
 - **Desorden y reintentos.** La compra anterior es la de hora de evento inmediatamente anterior, excluida la propia transacción. Por eso los mensajes desordenados y los reintentos de Spark no corrompen el estado.
 - **Escrituras idempotentes.** `ZADD` del mismo miembro no cambia nada.
-- **Memoria acotada.** Cada tarjeta guarda como mucho sus 200 compras más recientes (`MAX_COMPRAS_HISTORIAL`), así que la memoria y el coste de cada lectura no crecen con el tráfico. Sin ese tope, el historial guardaba todas las compras de 24 h: a 100 TPS son 8,6 millones, unas 2.000 por tarjeta con la población de Docker, y solo los textos de los miembros (unos 62 bytes cada uno) ya pasan de los 512 MB de Redis. Con un ritmo real de unas pocas compras al día el tope no se alcanza; al ritmo del simulador, el gasto de 24 h pasa a ser el de esas 200 compras, igual en el entrenamiento que en el streaming porque los dos usan el mismo tope.
+- **Memoria acotada.** Cada tarjeta guarda como mucho sus 100 compras más recientes (`MAX_COMPRAS_HISTORIAL`), así que la memoria y el coste de cada lectura no crecen con el tráfico. Sin ese tope, el historial guardaba todas las compras de 24 h: a 100 TPS son 8,6 millones, y solo los textos de los miembros (unos 62 bytes cada uno) ya pasan de los 512 MB de Redis. Con un ritmo real de unas pocas compras al día el tope no se alcanza; al ritmo del simulador, el gasto de 24 h pasa a ser el de esas 100 compras, igual en el entrenamiento que en el streaming porque los dos usan el mismo tope.
 - **Sin expulsiones silenciosas.** Redis arranca con `maxmemory-policy noeviction`: si aun así se llenara, rechaza las escrituras y el streaming falla de forma visible y se reanuda desde el checkpoint, en vez de expulsar marcas de ráfaga o historiales sin avisar y decidir con datos incompletos.
 
 **Por qué Redis y no MongoDB para estas variables.**
@@ -200,7 +200,9 @@ Los datos son efímeros y reconstruibles, así que no necesitan la durabilidad d
 ## Modelo
 
 - **Mismas features en entrenamiento y servicio.** `comun/features.py` calcula las features en el streaming y en el entrenamiento, así que no hay diferencias entre ambos.
-- **Histórico de entrenamiento.** Se genera con el mismo generador: 2 días, 1.000 clientes, curva de actividad diaria y estado de tarjeta simulado con `EstadoTarjetasMemoria`, que replica la semántica de Redis (un test lo comprueba). En el histórico se marcan como bloqueadas las compras que bloquean las reglas; las que bloquearía el modelo solo se conocen al servir.
+- **Histórico de entrenamiento.** Se genera con el mismo generador: 2 días, 200 clientes, curva de actividad diaria y estado de tarjeta simulado con `EstadoTarjetasMemoria`, que replica la semántica de Redis (un test lo comprueba). En el histórico se marcan como bloqueadas las compras que bloquean las reglas; las que bloquearía el modelo solo se conocen al servir.
+- **Mismo ritmo de compra que el despliegue.** Varias features dependen de cada cuánto compra una tarjeta (minutos desde la anterior, velocidad, compras en el último minuto, gasto de 24 h), y ese ritmo es TPS / tarjetas. El histórico se genera con el TPS medio que da a sus 200 clientes el mismo ritmo por tarjeta que `TPS` y `CLIENTES` dan al despliegue: con 100 TPS y 10.000 clientes, una compra por tarjeta cada 214 s, unos 2 TPS de media en el histórico. Simular los 10.000 clientes a 100 TPS durante 2 días serían 17 millones de transacciones. Antes se entrenaba a 1 TPS con 1.000 clientes (una compra por tarjeta cada 36 minutos) mientras Docker iba a 100 TPS con esos mismos 1.000 clientes (una cada 21 s); un test comprueba que ahora el tiempo entre compras del histórico se parece al del despliegue. Si el modelo guardado se entrenó para otro ritmo, `entrenamiento-inicial` lo vuelve a entrenar.
+- **Por qué 10.000 clientes en Docker.** El ritmo por tarjeta cambia mucho lo que aprende el modelo. Con el código de este repo, 200 clientes de entrenamiento y validando al mismo ritmo, la precisión media de validación fue de 0,23 con una compra por tarjeta cada 43 s (el ritmo de 100 TPS con 2.000 clientes), 0,67 cada 214 s (100 TPS con 10.000 clientes) y 0,71 cada 36 minutos (1 TPS con 1.000 clientes, con solo 100 fraudes en la validación). A un ritmo tan alto, una ráfaga de prueba de tarjeta deja de parecer rara. Ni siquiera cada 214 s es un ritmo real, que serían unas pocas compras al día; simularlo a 100 TPS exigiría cientos de miles de clientes.
 - **Algoritmo.** Un Isolation Forest aprende el comportamiento normal y una regresión logística sobre su puntuación de anomalía la calibra como probabilidad de fraude entre 0 y 1 (`streaming/modelo/modelo.py`).
 - **Validación.** `python -m entrenamiento.entrenar` usa el último 20 % del histórico como validación y guarda la precisión media, el AUC, la precisión y el recall en `modelo.metricas.json`.
 - **Recarga en caliente.** El streaming recarga el modelo cuando cambia el fichero, sin reiniciar.

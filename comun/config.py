@@ -72,7 +72,7 @@ def cargar_config() -> Config:
         watermark=_texto("WATERMARK", "2 minutes"),
         trigger_segundos=_entero("TRIGGER_SEGUNDOS", 1),
         tps=_entero("TPS", 100),
-        clientes=_entero("CLIENTES", 2000),
+        clientes=_entero("CLIENTES", 10_000),
         tasa_fraude=_decimal("TASA_FRAUDE", 0.015),
         tasa_retraso=_decimal("TASA_RETRASO", 0.03),
         intervalo_minimo_tarjeta_s=_entero("INTERVALO_MINIMO_TARJETA_S", 15),
@@ -81,7 +81,7 @@ def cargar_config() -> Config:
         perfil_cache_ttl_s=_entero("PERFIL_CACHE_TTL_S", 300),
         ttl_historial_s=_entero("TTL_HISTORIAL_S", 90000),
         ttl_rafaga_s=_entero("TTL_RAFAGA_S", 600),
-        max_compras_historial=_entero("MAX_COMPRAS_HISTORIAL", 200),
+        max_compras_historial=_entero("MAX_COMPRAS_HISTORIAL", 100),
         intervalo_metricas_s=_entero("INTERVALO_METRICAS_S", 10),
         nivel_log=_texto("NIVEL_LOG", "INFO"),
     )
