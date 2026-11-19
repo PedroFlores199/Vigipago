@@ -7,6 +7,7 @@ import pytest
 from pyspark.sql import types as T
 
 from comun.esquema import cargar_esquema
+from comun.latencias import histograma
 from comun.tiempo import a_iso
 from generador.perfiles import generar_perfil
 from streaming.enriquecimiento.estado_tarjetas import EstadoTarjetasRedis
@@ -175,3 +176,4 @@ def test_decisiones_a_kafka_y_resumen_del_lote(spark):
     assert (resumen.transacciones, resumen.bloqueadas, resumen.revisadas) == (3, 1, 1)
     assert resumen.suma_latencia_ms == 600.0
     assert resumen.max_latencia_ms == 300.0
+    assert resumen.cubetas_latencia == histograma([100.0, 300.0, 200.0])

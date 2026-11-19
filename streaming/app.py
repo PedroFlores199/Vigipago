@@ -58,16 +58,18 @@ class ProcesadorDecisiones:
                     revisadas=int(resumen["revisadas"]),
                     suma_latencia_ms=float(resumen["suma_latencia_ms"]),
                     max_latencia_ms=float(resumen["max_latencia_ms"]),
+                    cubetas_latencia=tuple(int(c) for c in resumen["cubetas_latencia"]),
                 )
             )
             if fila is not None:
                 self._escritor.insertar(fila)
                 logger.info(
-                    "Lote %d: %.1f TPS, %.2f %% bloqueadas, latencia media %.0f ms",
+                    "Lote %d: %.1f TPS, %.2f %% bloqueadas, latencia p50 %.0f ms y p95 %.0f ms",
                     id_lote,
                     fila.transacciones_por_segundo,
                     fila.porcentaje_bloqueadas,
-                    fila.latencia_media_ms,
+                    fila.latencia_p50_ms,
+                    fila.latencia_p95_ms,
                 )
         finally:
             lote.unpersist()

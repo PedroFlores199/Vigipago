@@ -50,6 +50,8 @@ def test_publica_las_decisiones_y_guarda_las_metricas_del_lote(spark):
     assert fila.transacciones == 2
     assert fila.porcentaje_bloqueadas == 50.0
     assert fila.latencia_media_ms == 200.0
+    assert 150 <= fila.latencia_p50_ms <= 250
+    assert 200 < fila.latencia_p99_ms <= 250
 
 
 def test_un_lote_vacio_no_publica_nada(spark):

@@ -6,5 +6,9 @@ CREATE TABLE IF NOT EXISTS metricas (
     porcentaje_bloqueadas DOUBLE PRECISION NOT NULL,
     porcentaje_revisadas DOUBLE PRECISION NOT NULL,
     latencia_media_ms DOUBLE PRECISION NOT NULL,
-    latencia_max_ms DOUBLE PRECISION NOT NULL
+    latencia_max_ms DOUBLE PRECISION NOT NULL,
+    latencia_p50_ms DOUBLE PRECISION,
+    latencia_p95_ms DOUBLE PRECISION,
+    latencia_p99_ms DOUBLE PRECISION,
+    cubetas_latencia INTEGER[]
 );

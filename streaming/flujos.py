@@ -1,6 +1,7 @@
-from pyspark.sql import DataFrame
+from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 
+from comun.latencias import LIMITES_MS, NUM_CUBETAS
 from streaming.esquema_spark import motivo_error, struct_desde_esquema
 
 ESQUEMA_DECISION = (
@@ -101,8 +102,14 @@ def mensajes_decision(decisiones: DataFrame) -> DataFrame:
     )
 
 
+def cubeta_latencia() -> Column:
+    limites = F.array(*[F.lit(float(limite)) for limite in LIMITES_MS])
+    return F.size(F.filter(limites, lambda limite: limite < F.col("latencia_ms")))
+
+
 def resumen_lote(decisiones: DataFrame) -> DataFrame:
-    return decisiones.agg(
+    cubeta = F.col("cubeta_latencia")
+    return decisiones.withColumn("cubeta_latencia", cubeta_latencia()).agg(
         F.count("*").alias("transacciones"),
         F.coalesce(F.sum(F.when(F.col("decision") == "BLOQUEADA", 1)), F.lit(0)).alias(
             "bloqueadas"
@@ -110,4 +117,7 @@ def resumen_lote(decisiones: DataFrame) -> DataFrame:
         F.coalesce(F.sum(F.when(F.col("decision") == "REVISAR", 1)), F.lit(0)).alias("revisadas"),
         F.coalesce(F.sum("latencia_ms"), F.lit(0.0)).alias("suma_latencia_ms"),
         F.coalesce(F.max("latencia_ms"), F.lit(0.0)).alias("max_latencia_ms"),
+        F.array(*[F.count(F.when(cubeta == i, True)) for i in range(NUM_CUBETAS)]).alias(
+            "cubetas_latencia"
+        ),
     )
