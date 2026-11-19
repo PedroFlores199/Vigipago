@@ -1,4 +1,6 @@
+import tomllib
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -122,3 +124,9 @@ def test_resumen_de_metricas(cliente, postgres):
     respuesta = cliente.get("/metricas/resumen", params={"minutos": 15})
     assert respuesta.json()["transacciones_por_segundo"] == 100.0
     assert postgres.parametros == (15,)
+
+
+def test_la_api_publica_la_version_del_proyecto():
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    version = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
+    assert app.version == version == "1.0.0"

@@ -76,7 +76,7 @@ async def ciclo_de_vida(app: FastAPI):
 app = FastAPI(
     title="API de detección de fraude",
     description="Consulta y revisión de alertas generadas en tiempo real",
-    version="2.0.0",
+    version="1.0.0",
     lifespan=ciclo_de_vida,
 )
 

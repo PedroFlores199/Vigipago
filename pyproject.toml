@@ -1,6 +1,6 @@
 [project]
 name = "fraude-tiempo-real"
-version = "2.0.0"
+version = "1.0.0"
 description = "Detección de fraude con tarjeta en tiempo real con Kafka, Spark, Redis y MongoDB"
 requires-python = ">=3.11"
 
