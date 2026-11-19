@@ -91,7 +91,7 @@ def main() -> None:
         medir(lambda c: estado.leer(c, ahora, "nueva"), claves, 1000)
         medir(lambda c: coleccion.find_one({"_id": c}), claves, 1000)
         resultados = {
-            "Redis (3 comandos en pipeline)": percentiles(
+            "Redis (la lectura en pipeline del streaming)": percentiles(
                 medir(lambda c: estado.leer(c, ahora, "nueva"), claves, args.lecturas)
             ),
             "MongoDB (find_one por _id)": percentiles(

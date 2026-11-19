@@ -134,7 +134,7 @@ def medir_tamano_con_estado(
     historial: int,
     semilla: int,
 ) -> dict:
-    estado = EstadoTarjetasRedis(fakeredis.FakeRedis(), 90_000, 600)
+    estado = EstadoTarjetasRedis(fakeredis.FakeRedis(), 90_000, 600, max_compras=historial)
     lotes = lotes_de_particion(perfiles, tps, tamano, repeticiones + 1, semilla)
     tarjetas = sum(len(perfil["tarjetas"]) for perfil in perfiles)
     precargar_historial(estado, lotes, historial, intervalo_s=tarjetas / tps)
@@ -216,7 +216,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Mide en local lo que tarda procesar_lote, lo que ejecuta cada partición"
     )
-    parser.add_argument("--clientes", type=int, default=2000)
+    parser.add_argument("--clientes", type=int, default=config.clientes)
     parser.add_argument("--tps", type=float, default=config.tps)
     parser.add_argument("--tamanos", default="20,100,500")
     parser.add_argument("--repeticiones", type=int, default=30)

@@ -1,6 +1,8 @@
 # Detección de fraude en tiempo real
 
-Sistema de streaming de punta a punta que decide en segundos si un pago con tarjeta se aprueba, se revisa o se bloquea. Un generador envía transacciones a Kafka, Spark Structured Streaming las enriquece con el perfil del cliente (MongoDB) y con sus variables recientes (Redis), aplica cuatro reglas y un modelo de ML, guarda las alertas en MongoDB y publica las métricas en PostgreSQL para Grafana. Un panel en Streamlit recibe las alertas al instante mediante change streams y permite a los analistas confirmarlas o descartarlas. Cada noche, Airflow reentrena el modelo con ese feedback.
+[![CI](https://github.com/PedroFlores199/fraude-tiempo-real/actions/workflows/ci.yml/badge.svg)](https://github.com/PedroFlores199/fraude-tiempo-real/actions/workflows/ci.yml)
+
+Sistema de streaming de punta a punta que decide, para cada pago con tarjeta, si se aprueba, se revisa o se bloquea. Un generador envía transacciones a Kafka, Spark Structured Streaming las enriquece con el perfil del cliente (MongoDB) y con sus variables recientes (Redis), aplica cuatro reglas y un modelo de ML, guarda las alertas en MongoDB y publica las métricas en PostgreSQL para Grafana. Un panel en Streamlit recibe las alertas por empuje mediante change streams y permite a los analistas confirmarlas o descartarlas. Cada noche, Airflow reentrena el modelo con ese feedback.
 
 ## Arquitectura
 
@@ -173,7 +175,7 @@ Una sola lectura en pipeline devuelve la última ubicación y su hora, las compr
 
 **Por qué Redis y no MongoDB para estas variables.**
 
-- **Lectura.** Se consultan en cada transacción, cientos de veces por segundo, dentro del presupuesto de 5 s. Redis las sirve desde memoria en un solo viaje de red, con estructuras pensadas para ventanas deslizantes (sorted sets con rangos por puntuación).
+- **Lectura.** Se consultan en cada transacción, cientos de veces por segundo, y su lectura forma parte del tiempo de cada decisión. Redis las sirve desde memoria en un solo viaje de red, con estructuras pensadas para ventanas deslizantes (sorted sets con rangos por puntuación).
 - **Escritura.** Cada compra añade una entrada y recorta lo que tiene más de 24 h; en MongoDB eso sería una actualización de documento con índices y journal.
 - **Caducidad.** Los TTL de Redis son exactos y a nivel de clave, mientras que el monitor TTL de MongoDB pasa cada 60 s.
 
@@ -275,7 +277,7 @@ El DAG `reentrenar_modelo_fraude` se ejecuta a las 3:00 (Europe/Madrid), con 2 r
 - **Redis.** El historial es un sorted set con un miembro por transacción, así que reescribirlo no cambia nada. Las features se calculan excluyendo la propia transacción y con la compra anterior según la hora del evento, de modo que un reproceso en orden obtiene la misma decisión (hay un test para ello).
 - **Topics `decisiones` y `errores`.** Pueden recibir duplicados tras un fallo. Los consumidores deben deduplicar por `id_transaccion`, como hace la prueba de carga.
 - **Métricas.** Un lote reprocesado puede contarse dos veces en una ventana de 10 s, algo aceptable para métricas operativas.
-- **Exactly-once estricto.** Exigiría transacciones de Kafka de extremo a extremo y sinks transaccionales. El sink de Kafka de Spark no las ofrece, y MongoDB y Redis quedarían fuera de esa transacción. Las escrituras idempotentes dan el mismo resultado observable con mucho menos coste y latencia.
+- **Exactly-once estricto.** Exigiría transacciones de Kafka de extremo a extremo y sinks transaccionales. El sink de Kafka de Spark no las ofrece, y MongoDB y Redis quedarían fuera de esa transacción. Las escrituras idempotentes dan el mismo resultado observable sin coordinar una transacción entre sistemas.
 
 ## Calidad
 
@@ -289,34 +291,55 @@ pytest --cov
 - **Tests de generador y productor.** Se comprueban los patrones de fraude, la tasa, los retrasos y el intervalo por tarjeta, y el planificador de envíos con un reloj falso.
 - **Tests de MongoDB y API.** El procesado por partición, la idempotencia, la caché de perfiles, los informes, el oyente de change streams y la API se prueban contra `mongomock`.
 - **Tests de Spark.** Cubren el parseo, la cola de errores, las ventanas con watermark, `mapInPandas` y el `foreachBatch` en una sesión local. Spark 3.5 necesita Java 17: con Java 21 Arrow falla y el test de `mapInPandas` se omite.
-- **Tests del modelo.** Cubren el entrenamiento, la calibración, el guardado, la recarga en caliente, la evaluación y el reentreno.
+- **Tests del modelo.** Cubren el entrenamiento, la calibración, el guardado, la recarga en caliente, la evaluación, el reentreno y que el histórico compre al mismo ritmo por tarjeta que el despliegue.
+- **Tests de latencia.** Cubren las cubetas y los percentiles frente a los exactos, el agregado en Spark, la suma de ventanas de PostgreSQL, el resumen de la API, que las consultas de Grafana usen columnas que existen y el benchmark del micro-lote.
 - **CI.** GitHub Actions (`.github/workflows/ci.yml`) instala `requirements/dev.txt` con Java 17 y ejecuta `ruff` y `pytest`. Airflow no se instala en CI porque sus dependencias chocan con las del proyecto, así que el test del DAG se omite y se valida en la imagen de Airflow.
 
-## Prueba de carga y comparativa de latencias
+## Latencia
 
-Con el stack levantado, primero se para el generador para no mezclar tráfico:
+Hay dos medidas distintas:
+
+- **Latencia de decisión**, la que mide el propio streaming. Para cada pago, desde que el productor lo envía a Kafka (el timestamp del mensaje) hasta que el streaming lo decide, después de puntuar su lote. Incluye la espera hasta el siguiente micro-lote (trigger de 1 s), la lectura de Kafka y el procesado; no incluye publicar la decisión en el topic `decisiones`. Se cuenta desde el envío y no desde `fecha_hora` porque esa hora se retrasa a propósito en el 3 % de los mensajes y `--hora-inicio` la desplaza: medir desde ahí mediría la simulación, no el sistema. Cada 10 s queda en PostgreSQL como histograma; Grafana pinta p50, p95 y p99, y `python -m carga.latencias` saca los percentiles de cualquier intervalo.
+- **Latencia de extremo a extremo**, la de la prueba de carga. Desde que se envía cada pago hasta que su decisión llega a un consumidor del topic `decisiones`, con el reloj del mismo equipo.
+
+### Medido en local: el procesado de un micro-lote
 
 ```bash
+python -m carga.benchmark_procesado --modelo modelos/modelo.joblib
+```
+
+Mide `procesar_lote`, la función que ejecuta cada partición de Spark dentro de `mapInPandas`: features, reglas, modelo, estado de la tarjeta y escritura de alertas. Usa lotes del generador al ritmo del despliegue (100 TPS y 10.000 clientes), el modelo entrenado y 100 compras previas por tarjeta, con Redis y MongoDB en memoria (`fakeredis` y `mongomock`). **No es la latencia de un pago**: no incluye Kafka, la planificación de Spark, la conversión con Arrow ni la red hasta Redis y MongoDB.
+
+Resultado en un Apple M2 Max con Python 3.11, 30 lotes por tamaño:
+
+| Transacciones por lote | p50 (ms) | p95 (ms) | µs por transacción | Estado de tarjeta | Modelo |
+|---|---|---|---|---|---|
+| 20 | 10,6 | 14,7 | 602 | 48 % | 44 % |
+| 100 | 39,0 | 59,3 | 420 | 72 % | 20 % |
+| 500 | 198,4 | 223,8 | 394 | 78 % | 15 % |
+
+A 100 TPS, con 6 particiones y un micro-lote por segundo, cada partición recibe unas 17 transacciones por lote, así que esta parte del trabajo ronda los 10 ms de cada segundo.
+
+El micro-lote completo no se ha medido en Spark local: `mapInPandas` usa Arrow 12, que no funciona con Java 21, y es el Java del equipo donde se midió; CI y la imagen de Docker usan Java 17.
+
+### Pendiente: extremo a extremo con el stack levantado
+
+Las cifras de extremo a extremo necesitan Docker y todavía no están publicadas. Se obtienen así:
+
+```bash
+docker compose up -d --build
+# esperar a que Grafana (http://localhost:3000) muestre métricas
 docker compose stop generador
 python -m carga.prueba_carga --tps 500 --duracion 300
-```
-
-- **Qué hace.** Amplía la población si hace falta, envía 500 TPS durante 5 minutos y consume el topic `decisiones`. Para cada transacción mide la latencia de extremo a extremo, desde el envío hasta la decisión recibida.
-- **Qué guarda.** Escribe en `carga/resultados/` la media, p50, p95, p99 y máximo, el porcentaje de decisiones por debajo de 5 s y las transacciones sin decisión. Añade también la latencia de decisión que el propio streaming guardó en PostgreSQL durante la prueba.
-
-```bash
 python -m carga.latencias --minutos 10
-```
-
-Suma los histogramas de latencia de PostgreSQL del intervalo pedido (`--minutos`, o `--desde` y `--hasta`) y calcula p50, p95, p99, máximo y el porcentaje de decisiones por debajo de 2 s y de 5 s. Vale para cualquier momento del despliegue, no solo durante la prueba de carga.
-
-```bash
 python -m carga.benchmark_lecturas --tarjetas 10000 --lecturas 20000
 ```
 
-Compara la lectura de las variables de una tarjeta en Redis (pipeline real del streaming) con un `find_one` del documento equivalente en MongoDB, y guarda los percentiles en `carga/resultados/`.
+- **`carga.prueba_carga`.** Amplía la población si hace falta, envía 500 TPS durante 5 minutos y consume el topic `decisiones`. Escribe en `carga/resultados/` la latencia de extremo a extremo (media, p50, p95, p99 y máximo), el porcentaje de decisiones por debajo de 5 s, las transacciones sin decisión y la latencia de decisión que el streaming guardó en PostgreSQL durante la prueba.
+- **`carga.latencias`.** Suma los histogramas de PostgreSQL del intervalo pedido (`--minutos`, o `--desde` y `--hasta`) y calcula p50, p95, p99, máximo y el porcentaje de decisiones por debajo de 2 s y de 5 s. Vale para cualquier momento del despliegue.
+- **`carga.benchmark_lecturas`.** Compara la lectura de las variables de una tarjeta en Redis (la misma lectura en pipeline que hace el streaming) con un `find_one` del documento equivalente en MongoDB.
 
-Los dos resultados dependen de la máquina, así que no se publican aquí: hay que generarlos con los comandos anteriores.
+Los resultados dependen de la máquina: al publicarlos hay que indicar la CPU, la memoria y la memoria asignada a Docker.
 
 ## Configuración
 
