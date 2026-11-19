@@ -120,8 +120,10 @@ def test_la_marca_de_bloqueada_caduca_con_el_historial(estado, redis_falso, nuev
     assert redis_falso.zcard(clave_bloqueadas(TARJETA)) == 1
 
 
-def test_redis_y_memoria_calculan_lo_mismo(estado, nueva_transaccion):
-    memoria = EstadoTarjetasMemoria()
+@pytest.mark.parametrize("max_compras", [200, 7])
+def test_redis_y_memoria_calculan_lo_mismo(redis_falso, nueva_transaccion, max_compras):
+    estado = EstadoTarjetasRedis(redis_falso, 90000, 600, max_compras=max_compras)
+    memoria = EstadoTarjetasMemoria(max_compras=max_compras)
     rng = random.Random(11)
     momento = INICIO
     for _ in range(300):
@@ -144,3 +146,13 @@ def test_redis_y_memoria_calculan_lo_mismo(estado, nueva_transaccion):
         bloqueada = rng.random() < 0.2
         estado.registrar(transaccion, bloqueada=bloqueada)
         memoria.registrar(transaccion, bloqueada=bloqueada)
+
+
+def test_el_historial_guarda_como_mucho_las_ultimas_compras(redis_falso, nueva_transaccion):
+    estado = EstadoTarjetasRedis(redis_falso, 90000, 600, max_compras=5)
+    for minuto in range(12):
+        estado.registrar(nueva_transaccion(fecha=INICIO + timedelta(minutes=minuto), importe=10.0))
+    assert redis_falso.zcard(clave_historial(TARJETA)) == 5
+    leido = estado.leer(TARJETA, INICIO + timedelta(minutes=12), "nueva")
+    assert leido.gasto_24h == pytest.approx(50.0)
+    assert leido.ultima_fecha == INICIO + timedelta(minutes=11)

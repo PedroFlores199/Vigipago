@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import numpy as np
 import pandas as pd
 
+from comun.config import cargar_config
 from comun.features import calcular_features
 from comun.tiempo import hora_local
 from generador.perfiles import generar_perfiles
@@ -67,7 +68,7 @@ def simular_eventos(
 
 def construir_dataset(perfiles: list[dict], eventos: list[Evento]) -> pd.DataFrame:
     por_id = {perfil["_id"]: perfil for perfil in perfiles}
-    estado = EstadoTarjetasMemoria()
+    estado = EstadoTarjetasMemoria(cargar_config().max_compras_historial)
     filas = []
     for evento in eventos:
         transaccion = evento.transaccion

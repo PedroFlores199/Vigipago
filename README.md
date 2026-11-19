@@ -158,7 +158,7 @@ La decisión combina reglas y modelo (`streaming/reglas/motor.py`). La puntuaci�
 
 | Clave | Tipo | Contenido | TTL |
 |---|---|---|---|
-| `tarjeta:{id}:historial` | sorted set | Compras de las últimas 24 h, con la hora del evento como puntuación y `id\|importe\|lat\|lon` como miembro | 25 h |
+| `tarjeta:{id}:historial` | sorted set | Compras de las últimas 24 h, como mucho las 200 más recientes, con la hora del evento como puntuación y `id\|importe\|lat\|lon` como miembro | 25 h |
 | `tarjeta:{id}:bloqueadas` | sorted set | Identificadores de las compras de las últimas 24 h que se bloquearon | 25 h |
 | `tarjeta:{id}:rafaga` | string | Marca que pone la ventana de Spark cuando hay más de 5 compras en un minuto | 10 min |
 
@@ -168,7 +168,8 @@ Una sola lectura en pipeline devuelve la última ubicación y su hora, las compr
 
 - **Desorden y reintentos.** La compra anterior es la de hora de evento inmediatamente anterior, excluida la propia transacción. Por eso los mensajes desordenados y los reintentos de Spark no corrompen el estado.
 - **Escrituras idempotentes.** `ZADD` del mismo miembro no cambia nada.
-- **Memoria acotada.** Redis arranca con `maxmemory-policy volatile-ttl`: si se llena, expulsa primero lo que antes iba a caducar.
+- **Memoria acotada.** Cada tarjeta guarda como mucho sus 200 compras más recientes (`MAX_COMPRAS_HISTORIAL`), así que la memoria y el coste de cada lectura no crecen con el tráfico. Sin ese tope, el historial guardaba todas las compras de 24 h: a 100 TPS son 8,6 millones, unas 2.000 por tarjeta con la población de Docker, y solo los textos de los miembros (unos 62 bytes cada uno) ya pasan de los 512 MB de Redis. Con un ritmo real de unas pocas compras al día el tope no se alcanza; al ritmo del simulador, el gasto de 24 h pasa a ser el de esas 200 compras, igual en el entrenamiento que en el streaming porque los dos usan el mismo tope.
+- **Sin expulsiones silenciosas.** Redis arranca con `maxmemory-policy noeviction`: si aun así se llenara, rechaza las escrituras y el streaming falla de forma visible y se reanuda desde el checkpoint, en vez de expulsar marcas de ráfaga o historiales sin avisar y decidir con datos incompletos.
 
 **Por qué Redis y no MongoDB para estas variables.**
 
@@ -314,6 +315,7 @@ Todas las variables están en `comun/config.py` y documentadas con sus valores p
 | `UMBRAL_REVISION`, `UMBRAL_BLOQUEO` | Umbrales del modelo |
 | `WATERMARK` | Retraso máximo admitido en las ventanas |
 | `TTL_HISTORIAL_S`, `TTL_RAFAGA_S` | Caducidad de las claves de Redis |
+| `MAX_COMPRAS_HISTORIAL` | Compras que guarda como mucho el historial de cada tarjeta |
 | `PERFIL_CACHE_TTL_S` | Refresco de la caché de perfiles |
 | `INTERVALO_METRICAS_S` | Cada cuánto se escriben las métricas |
 | `KAFKA_OFFSETS_INICIALES` | Offset de arranque: `earliest` en Docker para no perder lo enviado antes de que Spark arranque |

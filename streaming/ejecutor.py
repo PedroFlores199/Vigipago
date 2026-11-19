@@ -28,6 +28,7 @@ def _estado_tarjetas() -> EstadoTarjetasRedis:
         redis.Redis(host=config.redis_host, port=config.redis_puerto),
         ttl_historial_s=config.ttl_historial_s,
         ttl_rafaga_s=config.ttl_rafaga_s,
+        max_compras=config.max_compras_historial,
     )
 
 

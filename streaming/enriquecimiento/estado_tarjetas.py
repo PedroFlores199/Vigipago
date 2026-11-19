@@ -6,6 +6,7 @@ from comun.tiempo import a_epoch_ms, desde_epoch_ms, desde_iso
 
 MINUTO_MS = 60_000
 DIA_MS = 86_400_000
+MAX_COMPRAS_HISTORIAL = 200
 
 
 def clave_historial(tarjeta_id: str) -> str:
@@ -68,10 +69,17 @@ def resumir_historial(
 
 
 class EstadoTarjetasRedis:
-    def __init__(self, cliente, ttl_historial_s: int, ttl_rafaga_s: int) -> None:
+    def __init__(
+        self,
+        cliente,
+        ttl_historial_s: int,
+        ttl_rafaga_s: int,
+        max_compras: int = MAX_COMPRAS_HISTORIAL,
+    ) -> None:
         self._cliente = cliente
         self._ttl_historial_s = ttl_historial_s
         self._ttl_rafaga_s = ttl_rafaga_s
+        self._max_compras = max_compras
 
     def leer(self, tarjeta_id: str, fecha: datetime, id_transaccion: str) -> EstadoTarjeta:
         ts = a_epoch_ms(fecha)
@@ -91,11 +99,13 @@ class EstadoTarjetasRedis:
         tuberia = self._cliente.pipeline(transaction=False)
         tuberia.zadd(clave, {_miembro(transaccion): ts})
         tuberia.zremrangebyscore(clave, "-inf", f"({ts - DIA_MS}")
+        tuberia.zremrangebyrank(clave, 0, -self._max_compras - 1)
         tuberia.expire(clave, self._ttl_historial_s)
         clave_b = clave_bloqueadas(tarjeta_id)
         if bloqueada:
             tuberia.zadd(clave_b, {transaccion["id_transaccion"]: ts})
             tuberia.zremrangebyscore(clave_b, "-inf", f"({ts - DIA_MS}")
+            tuberia.zremrangebyrank(clave_b, 0, -self._max_compras - 1)
             tuberia.expire(clave_b, self._ttl_historial_s)
         else:
             tuberia.zrem(clave_b, transaccion["id_transaccion"])
@@ -106,9 +116,10 @@ class EstadoTarjetasRedis:
 
 
 class EstadoTarjetasMemoria:
-    def __init__(self) -> None:
+    def __init__(self, max_compras: int = MAX_COMPRAS_HISTORIAL) -> None:
         self._historial: dict[str, dict[str, tuple[int, str]]] = defaultdict(dict)
         self._bloqueadas: dict[str, set[str]] = defaultdict(set)
+        self._max_compras = max_compras
 
     def leer(self, tarjeta_id: str, fecha: datetime, id_transaccion: str) -> EstadoTarjeta:
         ts = a_epoch_ms(fecha)
@@ -130,6 +141,14 @@ class EstadoTarjetasMemoria:
         else:
             self._bloqueadas[tarjeta_id].discard(transaccion["id_transaccion"])
         caducados = [k for k, (puntuacion, _) in historial.items() if puntuacion < ts - DIA_MS]
+        sobrantes = len(historial) - len(caducados) - self._max_compras
+        if sobrantes > 0:
+            vigentes = sorted(
+                (valor, identificador)
+                for identificador, valor in historial.items()
+                if valor[0] >= ts - DIA_MS
+            )
+            caducados.extend(identificador for _, identificador in vigentes[:sobrantes])
         for identificador in caducados:
             del historial[identificador]
             self._bloqueadas[tarjeta_id].discard(identificador)

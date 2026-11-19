@@ -45,6 +45,7 @@ class Config:
     perfil_cache_ttl_s: int
     ttl_historial_s: int
     ttl_rafaga_s: int
+    max_compras_historial: int
     intervalo_metricas_s: int
     nivel_log: str
 
@@ -80,6 +81,7 @@ def cargar_config() -> Config:
         perfil_cache_ttl_s=_entero("PERFIL_CACHE_TTL_S", 300),
         ttl_historial_s=_entero("TTL_HISTORIAL_S", 90000),
         ttl_rafaga_s=_entero("TTL_RAFAGA_S", 600),
+        max_compras_historial=_entero("MAX_COMPRAS_HISTORIAL", 200),
         intervalo_metricas_s=_entero("INTERVALO_METRICAS_S", 10),
         nivel_log=_texto("NIVEL_LOG", "INFO"),
     )

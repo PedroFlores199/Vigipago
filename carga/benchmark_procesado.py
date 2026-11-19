@@ -220,7 +220,7 @@ def main() -> None:
     parser.add_argument("--tps", type=float, default=config.tps)
     parser.add_argument("--tamanos", default="20,100,500")
     parser.add_argument("--repeticiones", type=int, default=30)
-    parser.add_argument("--historial", type=int, default=200)
+    parser.add_argument("--historial", type=int, default=config.max_compras_historial)
     parser.add_argument("--modelo", default=None)
     parser.add_argument("--salida", default="carga/resultados")
     args = parser.parse_args()
