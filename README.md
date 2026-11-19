@@ -94,7 +94,7 @@ La URI de MongoDB del host lleva `directConnection=true` porque el replica set a
 1. **Esquema único.** `esquema/transaccion.json` define el mensaje. El productor valida con `jsonschema`. En Spark, el `StructType` y todas las comprobaciones (campos obligatorios, tipos, enumeraciones, patrones, rangos y fechas) se derivan de ese fichero en `streaming/esquema_spark.py`, sin duplicarlo.
 2. **Cola de errores.** Lo que no cumple el esquema (JSON roto, campos que faltan o sobran, tipos o valores no válidos) se publica en el topic `errores` con el mensaje original, el motivo, la partición y el offset.
 3. **Enriquecimiento por partición.** `mapInPandas` procesa cada partición de Kafka con una conexión a Redis y otra a MongoDB por proceso de Python. Nunca se hace `collect()` del lote en el driver. El perfil sale de una caché que se precarga al arrancar y refresca cada entrada a los 5 minutos.
-4. **Variables en Redis.** Se leen el historial de la tarjeta de las últimas 24 h y la marca de ráfaga, se calculan las features con `comun/features.py` y solo después se registra la compra.
+4. **Variables en Redis.** Se leen el historial de la tarjeta de las últimas 24 h, sus compras bloqueadas y la marca de ráfaga, se calculan las features con `comun/features.py` y, cuando ya hay decisión, se registra la compra junto con ella. Si una tarjeta tiene varias compras en el mismo lote, se procesan por rondas (la primera de cada tarjeta, luego la segunda…), de modo que cada compra ve la decisión de la anterior y el modelo sigue puntuando cada ronda de una vez.
 5. **Reglas y modelo.** Las cuatro reglas son funciones puras `(transacción, features, perfil) → resultado | None`. El modelo puntúa de 0 a 1 todas las transacciones del lote a la vez.
 6. **Decisión.** Cada transacción sale con `APROBADA`, `REVISAR` o `BLOQUEADA` y su lista de motivos. Todas las decisiones se publican en el topic `decisiones`, que es lo que consumiría la pasarela de pagos, y las que no son `APROBADA` se guardan como alerta.
 7. **Ventanas con watermark.** Una segunda consulta cuenta las compras por tarjeta en ventanas de 1 minuto que avanzan cada 10 s sobre la hora del evento, con un watermark de 2 minutos y estado en RocksDB. Las ventanas con más de 5 compras se guardan en `rafagas` y marcan la tarjeta en Redis durante 10 minutos, de modo que las compras siguientes se bloquean aunque hayan llegado desordenadas.
@@ -159,9 +159,12 @@ La decisión combina reglas y modelo (`streaming/reglas/motor.py`). La puntuaci�
 | Clave | Tipo | Contenido | TTL |
 |---|---|---|---|
 | `tarjeta:{id}:historial` | sorted set | Compras de las últimas 24 h, con la hora del evento como puntuación y `id\|importe\|lat\|lon` como miembro | 25 h |
+| `tarjeta:{id}:bloqueadas` | sorted set | Identificadores de las compras de las últimas 24 h que se bloquearon | 25 h |
 | `tarjeta:{id}:rafaga` | string | Marca que pone la ventana de Spark cuando hay más de 5 compras en un minuto | 10 min |
 
 Una sola lectura en pipeline devuelve la última ubicación y su hora, las compras del último minuto y el gasto de 24 h.
+
+- **Compras bloqueadas.** No se cobraron, así que no cuentan como última ubicación ni como gasto. Sí cuentan como intentos para la regla de frecuencia. Sin esto, tras un viaje imposible bloqueado la siguiente compra del titular en su ciudad se comparaba con la ubicación del estafador y también se bloqueaba (hay un test con la vuelta a casa 16 minutos después).
 
 - **Desorden y reintentos.** La compra anterior es la de hora de evento inmediatamente anterior, excluida la propia transacción. Por eso los mensajes desordenados y los reintentos de Spark no corrompen el estado.
 - **Escrituras idempotentes.** `ZADD` del mismo miembro no cambia nada.
@@ -196,7 +199,7 @@ Los datos son efímeros y reconstruibles, así que no necesitan la durabilidad d
 ## Modelo
 
 - **Mismas features en entrenamiento y servicio.** `comun/features.py` calcula las features en el streaming y en el entrenamiento, así que no hay diferencias entre ambos.
-- **Histórico de entrenamiento.** Se genera con el mismo generador: 2 días, 1.000 clientes, curva de actividad diaria y estado de tarjeta simulado con `EstadoTarjetasMemoria`, que replica la semántica de Redis (un test lo comprueba).
+- **Histórico de entrenamiento.** Se genera con el mismo generador: 2 días, 1.000 clientes, curva de actividad diaria y estado de tarjeta simulado con `EstadoTarjetasMemoria`, que replica la semántica de Redis (un test lo comprueba). En el histórico se marcan como bloqueadas las compras que bloquean las reglas; las que bloquearía el modelo solo se conocen al servir.
 - **Algoritmo.** Un Isolation Forest aprende el comportamiento normal y una regresión logística sobre su puntuación de anomalía la calibra como probabilidad de fraude entre 0 y 1 (`streaming/modelo/modelo.py`).
 - **Validación.** `python -m entrenamiento.entrenar` usa el último 20 % del histórico como validación y guarda la precisión media, el AUC, la precisión y el recall en `modelo.metricas.json`.
 - **Recarga en caliente.** El streaming recarga el modelo cuando cambia el fichero, sin reiniciar.

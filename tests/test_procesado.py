@@ -10,7 +10,12 @@ from comun.alertas import FRAUDE_CONFIRMADO, marcar_alerta
 from comun.tiempo import desde_iso
 from streaming.enriquecimiento.estado_tarjetas import EstadoTarjetasRedis
 from streaming.enriquecimiento.perfiles import CachePerfiles
-from streaming.procesado import COLUMNAS_DECISION, ContextoProcesado, procesar_lote
+from streaming.procesado import (
+    COLUMNAS_DECISION,
+    ContextoProcesado,
+    procesar_lote,
+    rondas_por_tarjeta,
+)
 
 ESQUEMA_ALERTAS = Path(__file__).resolve().parent.parent / "mongo" / "esquemas" / "alertas.json"
 INICIO = datetime(2026, 10, 27, 10, 0, tzinfo=UTC)
@@ -130,3 +135,38 @@ def test_las_alertas_cumplen_el_json_schema_de_mongo(contexto, nueva_transaccion
     validador = Draft202012Validator(json.loads(ESQUEMA_ALERTAS.read_text(encoding="utf-8")))
     alerta = mongo["alertas"].find_one()
     assert [e.message for e in validador.iter_errors(alerta)] == []
+
+
+def _viaje_y_vuelta(nueva_transaccion):
+    casa = nueva_transaccion(fecha=INICIO)
+    estafador = nueva_transaccion(
+        fecha=INICIO + timedelta(minutes=9),
+        ciudad="Barcelona",
+        lat=41.3874,
+        lon=2.1686,
+        comercio="Zara",
+        categoria="moda",
+    )
+    vuelta = nueva_transaccion(fecha=INICIO + timedelta(minutes=25))
+    return casa, estafador, vuelta
+
+
+def test_tras_un_viaje_imposible_bloqueado_la_vuelta_a_casa_se_aprueba(
+    contexto, nueva_transaccion, mongo
+):
+    casa, estafador, vuelta = _viaje_y_vuelta(nueva_transaccion)
+    assert procesar_lote(lote([casa]), contexto).loc[0, "decision"] == "APROBADA"
+    assert procesar_lote(lote([estafador]), contexto).loc[0, "decision"] == "BLOQUEADA"
+    salida = procesar_lote(lote([vuelta]), contexto)
+    assert salida.loc[0, "decision"] == "APROBADA"
+    assert mongo["alertas"].count_documents({}) == 1
+
+
+def test_la_vuelta_a_casa_se_aprueba_aunque_llegue_en_el_mismo_lote(contexto, nueva_transaccion):
+    salida = procesar_lote(lote(list(_viaje_y_vuelta(nueva_transaccion))), contexto)
+    assert list(salida["decision"]) == ["APROBADA", "BLOQUEADA", "APROBADA"]
+
+
+def test_las_compras_de_una_tarjeta_van_en_rondas_sucesivas():
+    transacciones = [{"tarjeta_id": t} for t in ("A", "B", "A", "C", "A", "B")]
+    assert rondas_por_tarjeta(transacciones) == [[0, 1, 3], [2, 5], [4]]

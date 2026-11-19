@@ -16,6 +16,10 @@ def clave_rafaga(tarjeta_id: str) -> str:
     return f"tarjeta:{tarjeta_id}:rafaga"
 
 
+def clave_bloqueadas(tarjeta_id: str) -> str:
+    return f"tarjeta:{tarjeta_id}:bloqueadas"
+
+
 def _miembro(transaccion: dict) -> str:
     return "|".join(
         (
@@ -27,20 +31,30 @@ def _miembro(transaccion: dict) -> str:
     )
 
 
+def _texto(valor) -> str:
+    return valor.decode("utf-8") if isinstance(valor, bytes) else valor
+
+
 def resumir_historial(
-    miembros, id_transaccion: str, ts: int, rafaga_detectada: bool = False
+    miembros,
+    id_transaccion: str,
+    ts: int,
+    rafaga_detectada: bool = False,
+    bloqueadas: frozenset[str] = frozenset(),
 ) -> EstadoTarjeta:
     compras_minuto = 0
     gasto = 0.0
     anterior: tuple[float, str, float, float] | None = None
     for miembro, puntuacion in miembros:
-        texto = miembro.decode("utf-8") if isinstance(miembro, bytes) else miembro
+        texto = _texto(miembro)
         identificador, importe, lat, lon = texto.split("|")
         if identificador == id_transaccion:
             continue
-        gasto += float(importe)
         if puntuacion >= ts - MINUTO_MS:
             compras_minuto += 1
+        if identificador in bloqueadas:
+            continue
+        gasto += float(importe)
         if anterior is None or (puntuacion, texto) > anterior[:2]:
             anterior = (puntuacion, texto, float(lat), float(lon))
     return EstadoTarjeta(
@@ -63,17 +77,28 @@ class EstadoTarjetasRedis:
         ts = a_epoch_ms(fecha)
         tuberia = self._cliente.pipeline(transaction=False)
         tuberia.zrangebyscore(clave_historial(tarjeta_id), ts - DIA_MS, ts, withscores=True)
+        tuberia.zrangebyscore(clave_bloqueadas(tarjeta_id), ts - DIA_MS, ts)
         tuberia.exists(clave_rafaga(tarjeta_id))
-        historial, rafaga = tuberia.execute()
-        return resumir_historial(historial, id_transaccion, ts, bool(rafaga))
+        historial, bloqueadas, rafaga = tuberia.execute()
+        return resumir_historial(
+            historial, id_transaccion, ts, bool(rafaga), frozenset(map(_texto, bloqueadas))
+        )
 
-    def registrar(self, transaccion: dict) -> None:
-        clave = clave_historial(transaccion["tarjeta_id"])
+    def registrar(self, transaccion: dict, bloqueada: bool = False) -> None:
+        tarjeta_id = transaccion["tarjeta_id"]
+        clave = clave_historial(tarjeta_id)
         ts = a_epoch_ms(desde_iso(transaccion["fecha_hora"]))
         tuberia = self._cliente.pipeline(transaction=False)
         tuberia.zadd(clave, {_miembro(transaccion): ts})
         tuberia.zremrangebyscore(clave, "-inf", f"({ts - DIA_MS}")
         tuberia.expire(clave, self._ttl_historial_s)
+        clave_b = clave_bloqueadas(tarjeta_id)
+        if bloqueada:
+            tuberia.zadd(clave_b, {transaccion["id_transaccion"]: ts})
+            tuberia.zremrangebyscore(clave_b, "-inf", f"({ts - DIA_MS}")
+            tuberia.expire(clave_b, self._ttl_historial_s)
+        else:
+            tuberia.zrem(clave_b, transaccion["id_transaccion"])
         tuberia.execute()
 
     def marcar_rafaga(self, tarjeta_id: str) -> None:
@@ -83,6 +108,7 @@ class EstadoTarjetasRedis:
 class EstadoTarjetasMemoria:
     def __init__(self) -> None:
         self._historial: dict[str, dict[str, tuple[int, str]]] = defaultdict(dict)
+        self._bloqueadas: dict[str, set[str]] = defaultdict(set)
 
     def leer(self, tarjeta_id: str, fecha: datetime, id_transaccion: str) -> EstadoTarjeta:
         ts = a_epoch_ms(fecha)
@@ -91,12 +117,19 @@ class EstadoTarjetasMemoria:
             for puntuacion, miembro in self._historial[tarjeta_id].values()
             if ts - DIA_MS <= puntuacion <= ts
         ]
-        return resumir_historial(miembros, id_transaccion, ts)
+        bloqueadas = frozenset(self._bloqueadas.get(tarjeta_id, ()))
+        return resumir_historial(miembros, id_transaccion, ts, bloqueadas=bloqueadas)
 
-    def registrar(self, transaccion: dict) -> None:
-        historial = self._historial[transaccion["tarjeta_id"]]
+    def registrar(self, transaccion: dict, bloqueada: bool = False) -> None:
+        tarjeta_id = transaccion["tarjeta_id"]
+        historial = self._historial[tarjeta_id]
         ts = a_epoch_ms(desde_iso(transaccion["fecha_hora"]))
         historial[transaccion["id_transaccion"]] = (ts, _miembro(transaccion))
+        if bloqueada:
+            self._bloqueadas[tarjeta_id].add(transaccion["id_transaccion"])
+        else:
+            self._bloqueadas[tarjeta_id].discard(transaccion["id_transaccion"])
         caducados = [k for k, (puntuacion, _) in historial.items() if puntuacion < ts - DIA_MS]
         for identificador in caducados:
             del historial[identificador]
+            self._bloqueadas[tarjeta_id].discard(identificador)

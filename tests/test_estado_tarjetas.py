@@ -7,6 +7,7 @@ from comun.tiempo import desde_iso
 from streaming.enriquecimiento.estado_tarjetas import (
     EstadoTarjetasMemoria,
     EstadoTarjetasRedis,
+    clave_bloqueadas,
     clave_historial,
     clave_rafaga,
 )
@@ -82,6 +83,43 @@ def test_rafaga_marcada_por_la_ventana(estado):
     assert estado.leer(TARJETA, INICIO, "x").rafaga_detectada
 
 
+@pytest.fixture(params=["redis", "memoria"])
+def cualquier_estado(request, estado):
+    return estado if request.param == "redis" else EstadoTarjetasMemoria()
+
+
+def test_una_compra_bloqueada_no_es_la_ultima_ubicacion_ni_suma_gasto(
+    cualquier_estado, nueva_transaccion
+):
+    casa = nueva_transaccion(fecha=INICIO, importe=30.0)
+    estafador = nueva_transaccion(
+        fecha=INICIO + timedelta(minutes=9), ciudad="Barcelona", lat=41.38, lon=2.17, importe=900.0
+    )
+    cualquier_estado.registrar(casa)
+    cualquier_estado.registrar(estafador, bloqueada=True)
+    leido = cualquier_estado.leer(TARJETA, INICIO + timedelta(minutes=9, seconds=30), "nueva")
+    assert (leido.ultima_lat, leido.ultima_lon) == (casa["lat"], casa["lon"])
+    assert leido.ultima_fecha == INICIO
+    assert leido.gasto_24h == pytest.approx(30.0)
+    assert leido.compras_ultimo_minuto == 1
+
+
+def test_reprocesar_una_compra_como_aprobada_le_quita_la_marca(cualquier_estado, nueva_transaccion):
+    compra = nueva_transaccion(fecha=INICIO, importe=50.0)
+    cualquier_estado.registrar(compra, bloqueada=True)
+    assert cualquier_estado.leer(TARJETA, INICIO + timedelta(minutes=1), "x").ultima_fecha is None
+    cualquier_estado.registrar(compra)
+    assert cualquier_estado.leer(TARJETA, INICIO + timedelta(minutes=1), "x").gasto_24h == 50.0
+
+
+def test_la_marca_de_bloqueada_caduca_con_el_historial(estado, redis_falso, nueva_transaccion):
+    estado.registrar(nueva_transaccion(fecha=INICIO), bloqueada=True)
+    assert clave_bloqueadas(TARJETA) == f"tarjeta:{TARJETA}:bloqueadas"
+    assert 0 < redis_falso.ttl(clave_bloqueadas(TARJETA)) <= 90000
+    estado.registrar(nueva_transaccion(fecha=INICIO + timedelta(hours=30)), bloqueada=True)
+    assert redis_falso.zcard(clave_bloqueadas(TARJETA)) == 1
+
+
 def test_redis_y_memoria_calculan_lo_mismo(estado, nueva_transaccion):
     memoria = EstadoTarjetasMemoria()
     rng = random.Random(11)
@@ -103,5 +141,6 @@ def test_redis_y_memoria_calculan_lo_mismo(estado, nueva_transaccion):
         assert de_redis.ultima_lat == de_memoria.ultima_lat
         assert de_redis.compras_ultimo_minuto == de_memoria.compras_ultimo_minuto
         assert de_redis.gasto_24h == pytest.approx(de_memoria.gasto_24h)
-        estado.registrar(transaccion)
-        memoria.registrar(transaccion)
+        bloqueada = rng.random() < 0.2
+        estado.registrar(transaccion, bloqueada=bloqueada)
+        memoria.registrar(transaccion, bloqueada=bloqueada)

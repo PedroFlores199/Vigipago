@@ -1,3 +1,4 @@
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,7 +13,7 @@ from comun.features import calcular_features
 from comun.tiempo import a_utc, ahora_utc, desde_iso
 from streaming.enriquecimiento.perfiles import CachePerfiles
 from streaming.modelo.predictor import Predictor
-from streaming.reglas.motor import APROBADA, decidir, evaluar_reglas
+from streaming.reglas.motor import APROBADA, BLOQUEADA, decidir, evaluar_reglas
 
 CAMPOS_TRANSACCION: tuple[str, ...] = tuple(cargar_esquema()["properties"])
 CAMPOS_DECIMALES = frozenset(
@@ -88,37 +89,66 @@ def construir_alerta(
     }
 
 
+def rondas_por_tarjeta(transacciones: list[dict]) -> list[list[int]]:
+    rondas: list[list[int]] = []
+    vistas: dict[str, int] = defaultdict(int)
+    for indice, transaccion in enumerate(transacciones):
+        ronda = vistas[transaccion["tarjeta_id"]]
+        vistas[transaccion["tarjeta_id"]] += 1
+        if ronda == len(rondas):
+            rondas.append([])
+        rondas[ronda].append(indice)
+    return rondas
+
+
 def procesar_lote(lote: pd.DataFrame, contexto: ContextoProcesado) -> pd.DataFrame:
     if lote.empty:
         return pd.DataFrame(columns=COLUMNAS_DECISION)
 
     filas = lote.to_dict("records")
-    perfiles = contexto.perfiles.obtener_varios({str(fila["cliente_id"]) for fila in filas})
-    evaluaciones = []
-    for fila in filas:
-        transaccion = transaccion_desde_fila(fila)
-        fecha = desde_iso(transaccion["fecha_hora"])
-        estado = contexto.estado.leer(
-            transaccion["tarjeta_id"], fecha, transaccion["id_transaccion"]
-        )
-        perfil = perfiles.get(transaccion["cliente_id"])
-        features = calcular_features(transaccion, estado, perfil)
-        resultados = evaluar_reglas(transaccion, features, perfil)
-        contexto.estado.registrar(transaccion)
-        evaluaciones.append(
-            (transaccion, fecha, perfil, features, resultados, _a_fecha_utc(fila["kafka_ts"]))
-        )
+    transacciones = [transaccion_desde_fila(fila) for fila in filas]
+    perfiles = contexto.perfiles.obtener_varios({t["cliente_id"] for t in transacciones})
+    evaluaciones: list[tuple] = [()] * len(filas)
+    for ronda in rondas_por_tarjeta(transacciones):
+        parciales = []
+        for indice in ronda:
+            transaccion = transacciones[indice]
+            fecha = desde_iso(transaccion["fecha_hora"])
+            estado = contexto.estado.leer(
+                transaccion["tarjeta_id"], fecha, transaccion["id_transaccion"]
+            )
+            perfil = perfiles.get(transaccion["cliente_id"])
+            features = calcular_features(transaccion, estado, perfil)
+            parciales.append(
+                (indice, fecha, perfil, features, evaluar_reglas(transaccion, features, perfil))
+            )
+        puntuaciones = contexto.predictor.puntuar([parcial[3] for parcial in parciales])
+        for (indice, fecha, perfil, features, resultados), puntuacion in zip(
+            parciales, puntuaciones, strict=True
+        ):
+            decision = decidir(
+                resultados, puntuacion, contexto.umbral_revision, contexto.umbral_bloqueo
+            )
+            contexto.estado.registrar(
+                transacciones[indice], bloqueada=decision.decision == BLOQUEADA
+            )
+            recibido = _a_fecha_utc(filas[indice]["kafka_ts"])
+            evaluaciones[indice] = (
+                fecha,
+                perfil,
+                features,
+                resultados,
+                puntuacion,
+                decision,
+                recibido,
+            )
 
-    puntuaciones = contexto.predictor.puntuar([evaluacion[3] for evaluacion in evaluaciones])
     decidido_en = contexto.reloj()
     salida = []
     operaciones = []
-    for (transaccion, fecha, perfil, features, resultados, recibido), puntuacion in zip(
-        evaluaciones, puntuaciones, strict=True
+    for transaccion, (fecha, perfil, features, resultados, puntuacion, decision, recibido) in zip(
+        transacciones, evaluaciones, strict=True
     ):
-        decision = decidir(
-            resultados, puntuacion, contexto.umbral_revision, contexto.umbral_bloqueo
-        )
         latencia_ms = max(0.0, (decidido_en - recibido).total_seconds() * 1000)
         if decision.decision != APROBADA:
             alerta = construir_alerta(

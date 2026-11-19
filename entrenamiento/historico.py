@@ -9,6 +9,7 @@ from generador.perfiles import generar_perfiles
 from generador.transacciones import Evento, GeneradorTransacciones
 from streaming.enriquecimiento.estado_tarjetas import EstadoTarjetasMemoria
 from streaming.modelo.modelo import matriz
+from streaming.reglas.motor import BLOQUEADA, decidir, evaluar_reglas
 
 INICIO_HISTORICO = datetime(2026, 9, 7, tzinfo=UTC)
 PASO_S = 60
@@ -75,7 +76,9 @@ def construir_dataset(perfiles: list[dict], eventos: list[Evento]) -> pd.DataFra
             transaccion["tarjeta_id"], evento.fecha_hora, transaccion["id_transaccion"]
         )
         features = calcular_features(transaccion, previo, perfil)
-        estado.registrar(transaccion)
+        resultados = evaluar_reglas(transaccion, features, perfil)
+        bloqueada = decidir(resultados, 0.0, 1.0, 1.0).decision == BLOQUEADA
+        estado.registrar(transaccion, bloqueada=bloqueada)
         filas.append(
             {
                 "id_transaccion": transaccion["id_transaccion"],
