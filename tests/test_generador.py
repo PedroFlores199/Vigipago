@@ -166,3 +166,18 @@ def test_cerca_de_la_capacidad_ninguna_compra_normal_reutiliza_una_tarjeta_ocupa
         if not evento.es_fraude and tarjeta in ultima_compra:
             assert (evento.fecha_hora - ultima_compra[tarjeta]).total_seconds() >= 15
         ultima_compra[tarjeta] = evento.fecha_hora
+
+
+def test_cada_incidente_agrupa_sus_cargos_fraudulentos(diurno):
+    por_incidente = defaultdict(list)
+    for evento in diurno:
+        assert (evento.incidente is not None) == evento.es_fraude
+        if evento.es_fraude:
+            por_incidente[evento.incidente].append(evento)
+    for eventos in por_incidente.values():
+        assert len({e.patron for e in eventos}) == 1
+        assert len({e.transaccion["tarjeta_id"] for e in eventos}) == 1
+        if eventos[0].patron == PRUEBA_TARJETA:
+            assert 6 <= len(eventos) <= 10
+        else:
+            assert len(eventos) == 1

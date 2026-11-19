@@ -209,17 +209,29 @@ Los datos son efímeros y reconstruibles, así que no necesitan la durabilidad d
 
 ### Comparativa de reglas, modelo y combinación
 
-Resultado de `python -m entrenamiento.evaluar` (`docs/evaluacion.md`) sobre un día sintético que no se usó en el entrenamiento: 86.400 transacciones, 1.297 de ellas fraudulentas, con los umbrales por defecto.
+Resultado de `python -m entrenamiento.evaluar` (`docs/evaluacion.md`) sobre 2 días sintéticos de 500 clientes que no se usaron en el entrenamiento, al ritmo de compra por tarjeta del despliegue: 850.074 transacciones y 12.751 cargos fraudulentos en 3.886 incidentes, con los umbrales por defecto. Un incidente es un ataque completo: una prueba de tarjeta son de 6 a 10 cargos, y los demás patrones, uno.
 
-| Estrategia | Alertas | Fraudes detectados | Falsos positivos | Precisión | Recall |
+Con alerta (REVISAR o BLOQUEADA):
+
+| Estrategia | Precisión | Recall por cargo | Recall por incidente | Recall en euros | Legítimas afectadas |
 |---|---|---|---|---|---|
-| Solo reglas | 796 | 740 | 56 | 0,930 | 0,571 |
-| Solo modelo | 1.452 | 909 | 543 | 0,626 | 0,701 |
-| Reglas y modelo | 1.769 | 1.171 | 598 | 0,662 | 0,903 |
+| Solo reglas | 1,000 | 0,572 | 0,993 | 0,996 | 0 % |
+| Solo modelo | 0,589 | 0,449 | 0,341 | 0,117 | 0,48 % |
+| Reglas y modelo | 0,703 | 0,741 | 0,999 | 0,998 | 0,48 % |
 
-- **Reglas.** Son muy precisas y detectan el 100 % de los viajes imposibles, de los importes desproporcionados y de las compras de madrugada. Sin embargo, solo detectan el 46 % de las pruebas de tarjeta, porque las cinco primeras compras de la ráfaga no superan el umbral.
-- **Modelo.** Detecta el 86 % de las pruebas de tarjeta.
-- **Combinación.** Junta las dos fortalezas: 90 % de recall con un 0,7 % de transacciones legítimas enviadas a revisar o bloqueadas. La mayoría de esos falsos positivos son compras legítimas de madrugada, fuera del horario del cliente.
+Solo BLOQUEADA:
+
+| Estrategia | Precisión | Recall por cargo | Recall por incidente | Recall en euros | Legítimas afectadas |
+|---|---|---|---|---|---|
+| Solo reglas | 1,000 | 0,392 | 0,649 | 0,137 | 0 % |
+| Solo modelo | 0,618 | 0,123 | 0,088 | 0,017 | 0,12 % |
+| Reglas y modelo | 0,869 | 0,502 | 0,685 | 0,238 | 0,12 % |
+
+- **Reglas.** Avisan de casi todos los incidentes y no tienen falsos positivos, pero es circular: están escritas para los mismos patrones que inyecta el generador. Bloquean los viajes imposibles y las pruebas de tarjeta a partir de la sexta compra; el importe desproporcionado es una regla media y solo lo mandan a revisar, por eso bloquean el 14 % de los euros.
+- **Modelo.** A este ritmo de compra solo detecta bien la prueba de tarjeta (avisa en el 89 % de esos incidentes); casi no ve el importe desproporcionado (9 %) ni el viaje imposible (6 %).
+- **Combinación.** Avisa en el 99,9 % de los incidentes y bloquea el 69 %, a cambio de molestar al 0,48 % de las compras legítimas, todo por el modelo.
+- **Umbrales.** `docs/curva_precision_recall.svg` dibuja la curva de precisión y recall del modelo con los dos umbrales marcados. Con 0,3, el modelo solo tiene precisión 0,59 y recall 0,45 por cargo; bajarlo a 0,2 subiría el recall a 0,68 con precisión 0,51 y el doble de legítimas afectadas.
+- **Antes.** La tabla anterior (precisión 0,66 y recall 0,90 por cargo) se calculó a 1 TPS. Sus 56 falsos positivos de las reglas eran todos viajes imposibles en compras legítimas que se comparaban con la ubicación de un estafador ya bloqueado, el fallo que se corrige en «Compras bloqueadas».
 
 Son datos sintéticos: los valores sirven para comparar estrategias, no como estimación de un entorno real.
 

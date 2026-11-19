@@ -63,6 +63,7 @@ class Evento:
     enviar_en: datetime
     es_fraude: bool
     patron: str | None = None
+    incidente: str | None = None
 
 
 class GeneradorTransacciones:
@@ -236,7 +237,8 @@ class GeneradorTransacciones:
             eventos = self._madrugada(perfil, tarjeta, momento)
         ultimo = max(evento.fecha_hora for evento in eventos)
         self._ocupar(tarjeta, ultimo + timedelta(seconds=BLOQUEO_TRAS_FRAUDE_S))
-        return eventos
+        incidente = next(e.transaccion["id_transaccion"] for e in eventos if e.es_fraude)
+        return [replace(e, incidente=incidente) if e.es_fraude else e for e in eventos]
 
     def _viaje_imposible(self, perfil: dict, tarjeta: dict, momento: datetime) -> list[Evento]:
         origen_lat, origen_lon = CIUDADES[perfil["ciudad"]]

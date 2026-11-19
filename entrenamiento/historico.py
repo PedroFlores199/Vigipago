@@ -89,6 +89,7 @@ def construir_dataset(perfiles: list[dict], eventos: list[Evento]) -> pd.DataFra
             "importe",
             "es_fraude",
             "patron",
+            "incidente",
             "features",
             "resultados",
         )
@@ -109,6 +110,7 @@ def construir_dataset(perfiles: list[dict], eventos: list[Evento]) -> pd.DataFra
         columnas["importe"].append(transaccion["importe"])
         columnas["es_fraude"].append(int(evento.es_fraude))
         columnas["patron"].append(evento.patron or "normal")
+        columnas["incidente"].append(evento.incidente)
         columnas["features"].append(features)
         columnas["resultados"].append(resultados or sin_reglas)
     return pd.DataFrame(columnas)
