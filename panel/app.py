@@ -16,7 +16,7 @@ from comun.informes import (
 from panel.oyente import OyenteAlertas
 
 COLORES_DECISION = {"BLOQUEADA": "#c0392b", "REVISAR": "#e67e22"}
-COLORES_LINEAS = ["#4a6200", "#9bbf2f"]
+COLORES_LINEAS = ["#4a6200", "#9bbf2f", "#2b3a00", "#c8d98f"]
 SQL_METRICAS = """
     SELECT fecha, transacciones_por_segundo, porcentaje_bloqueadas,
            latencia_p50_ms, latencia_p95_ms, latencia_p99_ms, latencia_max_ms
