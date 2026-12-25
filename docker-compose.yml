@@ -1,4 +1,4 @@
-name: fraude-tiempo-real
+name: vigipago
 
 x-entorno: &entorno
   KAFKA_SERVIDORES: kafka:29092
@@ -21,14 +21,14 @@ x-app: &app
   build:
     context: .
     dockerfile: docker/app.Dockerfile
-  image: fraude-tiempo-real/app:latest
+  image: vigipago/app:latest
   environment: *entorno
 
 x-airflow: &airflow
   build:
     context: .
     dockerfile: docker/airflow.Dockerfile
-  image: fraude-tiempo-real/airflow:latest
+  image: vigipago/airflow:latest
   environment:
     <<: *entorno
     PYTHONPATH: /opt/proyecto
@@ -187,7 +187,7 @@ services:
     build:
       context: .
       dockerfile: docker/spark.Dockerfile
-    image: fraude-tiempo-real/streaming:latest
+    image: vigipago/streaming:latest
     environment:
       <<: *entorno
       KAFKA_OFFSETS_INICIALES: earliest

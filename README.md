@@ -1,6 +1,6 @@
-# Detección de fraude en tiempo real
+# Vigipago: detección de fraude en tiempo real
 
-[![CI](https://github.com/PedroFlores199/fraude-tiempo-real/actions/workflows/ci.yml/badge.svg)](https://github.com/PedroFlores199/fraude-tiempo-real/actions/workflows/ci.yml)
+[![CI](https://github.com/PedroFlores199/Vigipago/actions/workflows/ci.yml/badge.svg)](https://github.com/PedroFlores199/Vigipago/actions/workflows/ci.yml)
 
 Sistema de streaming de punta a punta que decide, para cada pago con tarjeta, si se aprueba, se revisa o se bloquea. Un generador envía transacciones a Kafka, Spark Structured Streaming las enriquece con el perfil del cliente (MongoDB) y con sus variables recientes (Redis), aplica cuatro reglas y un modelo de ML, guarda las alertas en MongoDB y publica las métricas en PostgreSQL para Grafana. Un panel en Streamlit recibe las alertas por empuje mediante change streams y permite a los analistas confirmarlas o descartarlas. Cada noche, Airflow reentrena el modelo con ese feedback.
 
@@ -29,7 +29,7 @@ flowchart LR
 ## Estructura
 
 ```
-fraude-tiempo-real/
+vigipago/
 ├── comun/              # configuración, esquema, features y utilidades compartidas
 ├── esquema/            # JSON Schema del mensaje de Kafka (único sitio)
 ├── generador/          # perfiles en MongoDB y productor de Kafka

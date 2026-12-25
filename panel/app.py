@@ -244,8 +244,8 @@ def seccion_informes() -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Detección de fraude", layout="wide")
-    st.title("Detección de fraude en tiempo real")
+    st.set_page_config(page_title="Vigipago · Detección de fraude", layout="wide")
+    st.title("Vigipago · Detección de fraude en tiempo real")
     pestanas = st.tabs(["Alertas en vivo", "Mapa de alertas", "Métricas", "Informes"])
     with pestanas[0]:
         seccion_alertas()

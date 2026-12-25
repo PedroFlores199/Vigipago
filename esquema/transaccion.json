@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://fraude-tiempo-real/esquema/transaccion.json",
+  "$id": "https://vigipago/esquema/transaccion.json",
   "title": "Transacción con tarjeta",
   "type": "object",
   "additionalProperties": false,
