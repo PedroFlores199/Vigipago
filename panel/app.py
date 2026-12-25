@@ -83,27 +83,72 @@ def seccion_alertas() -> None:
         return
     st.dataframe(tabla_alertas(alertas), hide_index=True, use_container_width=True)
 
+
+# La revisión va en su propio fragmento, sin refresco automático. Si compartiera el de
+# la tabla (cada 2 s), las opciones del selector cambiarían con cada alerta nueva y
+# Streamlit lo reiniciaría a la primera: el analista vería una alerta y se guardaría otra.
+SELECCION = "alerta_seleccionada"
+EN_REVISION = "alertas_en_revision"
+AVISO = "aviso_revision"
+
+
+def cargar_pendientes() -> None:
+    """Congela la lista de pendientes. Si la alerta elegida sigue pendiente, se queda elegida."""
+    pendientes = [a for a in oyente_alertas().instantanea() if a["estado"] == "PENDIENTE"]
+    st.session_state[EN_REVISION] = {a["_id"]: a for a in pendientes}
+    if st.session_state.get(SELECCION) in st.session_state[EN_REVISION]:
+        st.session_state[SELECCION] = st.session_state[SELECCION]
+
+
+def revisar(estado: str, aviso: str) -> None:
+    """Se ejecuta al pulsar, antes de repintar: marca la alerta que se veía en pantalla."""
+    alerta_id = st.session_state.get(SELECCION)
+    if alerta_id not in st.session_state.get(EN_REVISION, {}):
+        return
+    marcar_alerta(base_mongo()["alertas"], alerta_id, estado)
+    del st.session_state[EN_REVISION][alerta_id]
+    st.session_state[AVISO] = aviso
+
+
+@st.fragment
+def seccion_revision() -> None:
     st.subheader("Revisión de alertas pendientes")
-    if not pendientes:
+    if EN_REVISION not in st.session_state:
+        cargar_pendientes()
+    if aviso := st.session_state.pop(AVISO, None):
+        st.toast(aviso)
+    opciones = st.session_state[EN_REVISION]
+    st.button(
+        "Actualizar lista",
+        on_click=cargar_pendientes,
+        help="La lista no cambia mientras revisas; pulsa para traer las alertas nuevas.",
+    )
+    if not opciones:
         st.caption("No hay alertas pendientes.")
         return
-    opciones = {a["_id"]: a for a in pendientes}
-    seleccion = st.selectbox(
+    st.selectbox(
         "Alerta",
         list(opciones),
         format_func=lambda i: (
             f"{opciones[i]['cliente_id']} · {opciones[i]['transaccion']['importe']:.2f} € · "
             f"{', '.join(opciones[i]['motivos'])}"
         ),
-        key="alerta_seleccionada",
+        key=SELECCION,
     )
     izquierda, derecha = st.columns(2)
-    if izquierda.button("Confirmar fraude", type="primary", use_container_width=True):
-        marcar_alerta(base_mongo()["alertas"], seleccion, FRAUDE_CONFIRMADO)
-        st.toast("Alerta marcada como fraude confirmado")
-    if derecha.button("Falso positivo", use_container_width=True):
-        marcar_alerta(base_mongo()["alertas"], seleccion, FALSO_POSITIVO)
-        st.toast("Alerta marcada como falso positivo")
+    izquierda.button(
+        "Confirmar fraude",
+        type="primary",
+        use_container_width=True,
+        on_click=revisar,
+        args=(FRAUDE_CONFIRMADO, "Alerta marcada como fraude confirmado"),
+    )
+    derecha.button(
+        "Falso positivo",
+        use_container_width=True,
+        on_click=revisar,
+        args=(FALSO_POSITIVO, "Alerta marcada como falso positivo"),
+    )
 
 
 @st.fragment(run_every="5s")
@@ -199,11 +244,12 @@ def seccion_informes() -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="Detección de fraude", layout="wide")
-    st.title("Detección de fraude en tiempo real")
+    st.set_page_config(page_title="Vigipago · Detección de fraude", layout="wide")
+    st.title("Vigipago · Detección de fraude en tiempo real")
     pestanas = st.tabs(["Alertas en vivo", "Mapa de alertas", "Métricas", "Informes"])
     with pestanas[0]:
         seccion_alertas()
+        seccion_revision()
     with pestanas[1]:
         seccion_mapa()
     with pestanas[2]:
